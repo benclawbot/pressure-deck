@@ -4,7 +4,7 @@
 
 **[Play in your browser](https://pressure-deck.benclawbot.chatgpt.site/)** · A pocket techno sequencer with six synthesized voices, a mic sampler, two 16-step patterns and four live effects.
 
-Tap **Play** to hear the opening groove. The deck works in portrait and landscape. In short landscape view, the sequencer and effects sit side by side. On a phone, the first time you tap **Play**, the deck requests fullscreen where the browser allows it. Use the corners button to switch back.
+Tap **Play** to hear the opening groove. The deck works in portrait and landscape. Use the five module tabs to switch between Pattern, Pads, Effects, Sampler and Loops in either orientation. Playback and tempo stay available above the tabs. On a phone, the first time you tap **Play**, the deck requests fullscreen where the browser allows it. Use the corners button to switch back.
 
 ## Make a beat
 

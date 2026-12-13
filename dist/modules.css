@@ -1,0 +1,23 @@
+/* One shared transport, one active module; audio remains independent of UI. */
+.machine{display:block}
+.deck-controls{position:sticky;top:env(safe-area-inset-top);z-index:4;background:#10191f}
+.deck-controls .transport{position:relative;top:auto}
+.module-tabs.quick-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:0;padding:5px 8px 6px;background:#131e25;box-shadow:0 4px 8px #07101866}
+.module-tabs button{position:relative;min-width:0;min-height:44px;padding:4px 1px;font:800 clamp(10px,2.9vw,13px) ui-monospace,monospace;color:#c7d2d8;background:linear-gradient(#293a46,#15212b);border:1px solid #465966;border-radius:4px}
+.module-tabs button[aria-selected=true]{background:linear-gradient(#ffdc93,#ffb958);border-color:#ffe0a1;color:#241801}
+.module-tabs button[aria-selected=true]::after{content:'';position:absolute;inset:auto 19% 4px;height:2px;border-radius:1px;background:#78491b88}
+.module-panel[hidden]{display:none!important}
+.module-panel{min-width:0}
+#panel-sampler:not([hidden]){min-height:150px}
+@media(min-width:680px){.module-tabs.quick-nav{padding-inline:24px}}
+@media(orientation:landscape) and (max-height:540px) and (min-width:540px){
+  .module-tabs.quick-nav{padding:3px 10px 5px}
+  .module-tabs button{min-height:44px}
+  .module-panel{padding-inline:14px}
+  .module-panel .effects{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .playpads{grid-template-columns:repeat(7,minmax(0,1fr))}
+  .playpad:last-child{grid-column:auto}
+}
+@media(orientation:landscape) and (max-height:540px) and (min-width:870px){
+  .steps{grid-template-columns:repeat(16,minmax(0,1fr))}
+}

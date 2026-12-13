@@ -2,6 +2,27 @@ import {Engine} from './engine.js';
 import {MicSampler,restoreSample,saveSample} from './sampler.js';
 import {captureLoop,loadLoops,saveLoops} from './looper.js';
 const $=id=>document.getElementById(id);
+const moduleTabs=[...document.querySelectorAll('.module-tabs [role=tab]')];
+function viewModule(tab,focus=false){
+  if(!tab||tab.getAttribute('aria-selected')==='true'){if(focus)tab?.focus();return}
+  const pin=document.querySelector('.deck-controls');
+  for(const target of moduleTabs){
+    const selected=target===tab;
+    target.setAttribute('aria-selected',String(selected));
+    target.tabIndex=selected?0:-1;
+    $(target.getAttribute('aria-controls')).hidden=!selected;
+  }
+  if(window.scrollY>pin.offsetTop)window.scrollTo(0,pin.offsetTop);
+  if(focus)tab.focus({preventScroll:true});
+}
+moduleTabs.forEach((tab,i)=>{
+  tab.onclick=()=>viewModule(tab);
+  tab.onkeydown=e=>{
+    const max=moduleTabs.length;
+    const target={ArrowRight:(i+1)%max,ArrowLeft:(i+max-1)%max,Home:0,End:max-1}[e.key];
+    if(target===undefined)return;e.preventDefault();viewModule(moduleTabs[target],true);
+  };
+});
 const names=['Kick','Clap','Closed hat','Open hat','Tom','Acid bass','Mic'];
 const codes=['BD','CP','CH','OH','TM','AC','MIC'];
 const defaults={cutoff:.92,drive:.27,delay:.16,reverb:.12};
@@ -40,7 +61,7 @@ const perf=$('playpads');
 const physicalPads=names.map((name,i)=>{
   const b=document.createElement('button');b.className='playpad';b.setAttribute('aria-label','Play '+name);
   b.innerHTML='<i aria-hidden="true"></i><b>'+codes[i]+'</b><small>'+name+'</small>';
-  const hit=()=>{if(i===6&&!sample){say('Record a sample to play the Mic pad.');$('sample-status').scrollIntoView({block:'center'});return}b.classList.remove('fired');requestAnimationFrame(()=>b.classList.add('fired'));audio.audition(i,{...audible(-1),...data(),sample,selectedStep:step}).catch(e=>say(e?.message||'Unable to play pad.'))};
+  const hit=()=>{if(i===6&&!sample){say('Record a sample to play the Mic pad.');viewModule($('tab-sampler'));$('record').focus({preventScroll:true});return}b.classList.remove('fired');requestAnimationFrame(()=>b.classList.add('fired'));audio.audition(i,{...audible(-1),...data(),sample,selectedStep:step}).catch(e=>say(e?.message||'Unable to play pad.'))};
   b.onpointerdown=e=>{if(e.button===0)hit()};b.onclick=e=>{if(e.detail===0)hit()};
   perf.append(b);return b;
 });
