@@ -275,7 +275,11 @@ export class Engine {
   async context() {
     const Realtime = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!Realtime) throw new Error('Web Audio is not supported in this browser.');
-    if (!this.ctx || this.ctx.state === 'closed') this.ctx = new Realtime({latencyHint:'interactive'});
+    if (!this.ctx || this.ctx.state === 'closed') {
+      this.ctx = new Realtime({latencyHint:'interactive'});
+      this.master = this.ctx.createGain();
+      this.master.connect(this.ctx.destination);
+    }
     const ctx = this.ctx;
     // Resume during the actual tap, before any async work on iOS or Android.
     if (ctx.state !== 'running') await ctx.resume();
@@ -286,7 +290,7 @@ export class Engine {
     if (this.run) return this.run;
     const output = ctx.createGain();
     const rack = instrument(ctx, output);
-    output.connect(ctx.destination);
+    output.connect(this.master);
     const run = this.run = { rack, output, pending:new Set(), bpm:137 };
     this.analyser = rack.fx.analyser;
     return run;

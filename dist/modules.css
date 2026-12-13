@@ -96,3 +96,9 @@ body[data-module=session] #status{position:static;width:auto;height:auto;margin:
   .editbar .level input{min-width:20px;width:100%}
   .editbar button{white-space:nowrap}
 }
+#record-indicator{color:#ff9c80;font-weight:950}
+#record-indicator[hidden]{display:none}
+#record-indicator:not([hidden])~#signal{display:none}
+.record-deck{display:grid;gap:8px;margin-top:12px;padding:10px;border:1px solid #526c78;border-radius:5px;background:#0f1b25;box-shadow:inset 0 1px 5px #080d12}
+.record-deck h3{font-size:16px}.record-deck .serial{color:var(--blue)}.record-deck p:not(.serial){color:var(--dim);font-size:11px;line-height:1.35;margin-top:4px}
+.record-deck .voice-controls{flex-wrap:wrap}.record-deck button{min-height:43px}.record-deck #mp3-record{color:#ffb39b}.record-deck #mp3-record[aria-pressed=true]{color:white;background:#922b25}.mp3-credits{color:#9ecbff;font:10px ui-monospace,monospace;width:max-content}

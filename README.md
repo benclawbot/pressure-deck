@@ -39,3 +39,9 @@ Capture the current pattern, including the effects and mic voice, into any of th
 ## Finger drumming
 
 Use **Play pads** to trigger a voice live, even with the step sequencer stopped. On a keyboard, keys **1–7** play the pads and **Space** starts or stops the sequencer.
+
+## Record a live MP3
+
+Go to **Session → Record MP3**, then play or switch tabs as usual. The recorder captures the live master mix, including sequencer, live pad hits, effects and loop pads. It does not request microphone access; a mic clip is included when you play it as an instrument. Stop the take and tap **Save MP3** to download it. The recorder caps each take at 15 minutes, and nothing is uploaded. Save the take before reloading.
+
+The separate [MP3 encoder](dist/vendor/NOTICE.txt) is LGPL-licensed and runs locally in a worker.

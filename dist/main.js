@@ -1,6 +1,7 @@
 import {Engine} from './engine.js';
 import {MicSampler,restoreSample,saveSample} from './sampler.js';
 import {captureLoop,loadLoops,saveLoops} from './looper.js';
+import {SessionRecorder} from './session-recorder.js';
 const $=id=>document.getElementById(id);
 const moduleTabs=[...document.querySelectorAll('.module-tabs [role=tab]')];
 function viewModule(tab,focus=false){
@@ -139,6 +140,23 @@ async function transport(){
 $('play').onclick=transport;
 document.addEventListener('keydown',e=>{if(e.repeat||e.metaKey||e.ctrlKey||e.altKey||e.target.closest('button,input,select,a'))return;if(e.code==='Space'){e.preventDefault();transport()}else if(/^Digit[1-7]$/.test(e.code)){e.preventDefault();physicalPads[Number(e.code.at(-1))-1].click()}});
 $('wav').onclick=async()=>{const b=$('wav');b.disabled=true;say('Rendering four bars…');try{const s={...audible(-1),...data(),tracks:data().tracks.map((t,i)=>({...t,muted:solo>=0?solo!==i:t.muted})),sample};const blob=await audio.exportWav(s,4);const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='pressure-deck-'+(state.bank?'B':'A')+'.wav';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);say('Four-bar WAV exported.')}catch(e){console.error(e);say('Couldn’t export WAV on this browser.')}finally{b.disabled=false}};
+let mp3File=null;
+const clockText=n=>Math.floor(n/60)+':'+String(Math.floor(n)%60).padStart(2,'0');
+const recorder=new SessionRecorder(audio,{
+  onStatus:(mode,message,elapsed)=>{
+    const btn=$('mp3-record'),recording=mode==='recording',pending=mode==='starting'||mode==='finishing';
+    $('record-indicator').hidden=!recording;$('record-clock').textContent=clockText(elapsed);
+    btn.disabled=pending;btn.setAttribute('aria-pressed',String(recording));
+    btn.textContent=recording?'■ Stop MP3':'● Record MP3';
+    $('mp3-save').disabled=!mp3File||mode!=='idle';
+    const copy=recording?'Recording '+clockText(elapsed)+' / 15:00 · live mix':message;
+    $('mp3-status').textContent=copy;
+  },
+  onFile:(blob,seconds)=>{mp3File={blob,seconds,name:'pressure-deck-'+new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)+'.mp3'};}
+});
+$('mp3-record').onclick=()=>{if(recorder.state==='recording')recorder.stop();else void recorder.start()};
+$('mp3-save').onclick=()=>{if(!mp3File)return;const url=URL.createObjectURL(mp3File.blob),a=document.createElement('a');a.href=url;a.download=mp3File.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);$('mp3-status').textContent='MP3 download started · '+clockText(mp3File.seconds);};
+window.addEventListener('pagehide',()=>recorder.cancel());
 const mic=new MicSampler();let recording=false,monitor;
 function showSample(msg){$('preview-sample').disabled=!sample;$('clear-sample').disabled=!sample;$('sample-status').textContent=msg??(sample?`${(sample.pcm.length/sample.sampleRate).toFixed(2)}s clip · stored on this device`:'Record a sound and sequence it on the Mic voice.')}
 function showRecord(){const b=$('record');b.setAttribute('aria-pressed',String(recording));b.textContent=recording?'■ Stop':'● Record'}
