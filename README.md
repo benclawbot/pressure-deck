@@ -4,7 +4,7 @@
 
 **[Play in your browser](https://pressure-deck.benclawbot.chatgpt.site/)** · A pocket techno sequencer with six synthesized voices, a mic sampler, two 16-step patterns and four live effects.
 
-Tap **Play** to hear the opening groove. The deck works in portrait and landscape. Switch among Pattern, Pads, Effects, Sampler, Loops and Session in either orientation. Session holds presets, copy, undo and WAV export. Playback and tempo stay available above the tabs. On a phone, the first time you tap **Play**, the deck requests fullscreen where the browser allows it. Use the corners button to switch back.
+Tap **Play** to hear the opening groove. The deck works in portrait and landscape. Switch among Pattern, Pads, Synth, Effects, Sampler, Loops and Session in either orientation. Session holds presets, copy, undo and WAV export. Playback and tempo stay available above the tabs. On a phone, the first time you tap **Play**, the deck requests fullscreen where the browser allows it. Use the corners button to switch back.
 
 ## Make a beat
 
@@ -20,7 +20,7 @@ Only **Record** in **Mic sampler** requests microphone access. Allow it to captu
 
 ## Keep your work
 
-The deck saves edits in the current browser on this device. Clearing site data removes that local copy. **Export WAV** renders four bars of the selected pattern with the current mute and solo settings. Any audible Mic hits are included in the WAV, so check your clip before sharing it. The WAV is audio, not an editable project.
+The deck saves edits in the current browser on this device. Clearing site data removes that local copy. **Export WAV** renders four bars of the selected pattern with the current mute and solo settings, or eight bars when a four-bar pad is running at half speed. Any audible Mic hits are included in the WAV, so check your clip before sharing it. The WAV is audio, not an editable project.
 
 ## Run locally
 
@@ -34,7 +34,7 @@ Open [localhost:8000](http://localhost:8000) and tap **Play** to start audio. No
 
 ## Loop station
 
-Capture the current pattern, including the effects and mic voice, into any of three one-bar pads. The pad plays from the next downbeat and follows tempo changes. Each pad can be replaced, muted, or cleared. Pads are stored on this device, layered over the live sequencer, and included in WAV export.
+Capture the current pattern, including the effects and mic voice, into any of six loop pads. The pad plays from the next downbeat and follows tempo changes. Each pad can be replaced, muted, or cleared. Pads are stored on this device, layered over the live sequencer, and included in WAV export.
 
 ## Finger drumming
 
@@ -45,3 +45,13 @@ Use **Play pads** to trigger a voice live, even with the step sequencer stopped.
 Go to **Session → Record MP3**, then play or switch tabs as usual. The recorder captures the live master mix, including sequencer, live pad hits, effects and loop pads. It does not request microphone access; a mic clip is included when you play it as an instrument. Stop the take and tap **Save MP3** to download it. The recorder caps each take at 15 minutes, and nothing is uploaded. Save the take before reloading.
 
 The separate [MP3 encoder](dist/vendor/NOTICE.txt) is LGPL-licensed and runs locally in a worker.
+
+## Synth and expanded effects
+
+- **Synth:** play the chromatic keyboard, choose an oscillator or patch, and shape its amplitude envelope, filter and glide. Enable **Write notes**, choose an acid step, then tap a key to write its pitch. **Slide** marks the selected step to glide in from the preceding note.
+- **Effects:** switch between Master and Modulation. Master has filter, drive, delay and reverb. Modulation has chorus, bitcrusher, auto-pan and high-pass. Use the style presets, choose a delay division, or bypass processing for an A/B check.
+- **Session → Acid MIDI:** download the active bass pattern as a standard MIDI file with tempo, swing and accented notes. The MIDI file does not include the synth sound.
+
+## Expanded loop workflow
+
+Choose bank A or B for six total pads. Capture one, two, or four bars of the current pattern or a built-in groove. Under **Edit**, import audio to fit the indicated bars, adjust level and pan, reverse or halve its speed, or export the original pad audio as WAV. Clearing a pad offers undo until reload. Existing recorded pads remain device-local.

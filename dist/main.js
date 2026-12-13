@@ -1,7 +1,8 @@
 import {Engine} from './engine.js';
 import {MicSampler,restoreSample,saveSample} from './sampler.js';
-import {captureLoop,loadLoops,saveLoops} from './looper.js';
+import {captureLoop,loadLoops,saveLoops,importLoop,loopWav,undoLoopDelete,loadLoopUndo} from './looper.js';
 import {SessionRecorder} from './session-recorder.js';
+import {acidMidi} from './midi.js';
 const $=id=>document.getElementById(id);
 const moduleTabs=[...document.querySelectorAll('.module-tabs [role=tab]')];
 function viewModule(tab,focus=false){
@@ -27,15 +28,39 @@ moduleTabs.forEach((tab,i)=>{
 });
 const names=['Kick','Clap','Closed hat','Open hat','Tom','Acid bass','Mic'];
 const codes=['BD','CP','CH','OH','TM','AC','MIC'];
-const defaults={cutoff:.92,drive:.27,delay:.16,reverb:.12};
-const fxNames={cutoff:'Low-pass',drive:'Drive',delay:'Tempo delay',reverb:'Reverb'};
+const defaults={cutoff:.92,drive:.27,delay:.16,reverb:.12,chorus:0,crush:0,pan:0,highpass:0};
+const synthDefaults={wave:'sawtooth',attack:.08,decay:.42,sustain:.65,release:.12,cutoff:.50,resonance:.65,env:.72,glide:0};
+const synthPatches={
+ acid:{...synthDefaults,cutoff:.53,resonance:.81,env:.84,glide:.36},
+ sub:{...synthDefaults,wave:'sine',attack:.06,decay:.37,sustain:.86,release:.25,cutoff:.35,resonance:.11,env:.12},
+ metal:{...synthDefaults,wave:'square',attack:.02,decay:.62,sustain:.37,release:.4,resonance:.7,cutoff:.67,env:.49,glide:.24},
+ soft:{...synthDefaults,wave:'triangle',attack:.22,decay:.35,sustain:.42,release:.35,cutoff:.44,resonance:.17,env:.32}
+};
+const fxPatches={
+ clean:{cutoff:1,drive:0,delay:0,reverb:0},
+ warehouse:{cutoff:.95,drive:.45,delay:.21,reverb:.21},
+ dub:{cutoff:.72,drive:.14,delay:.67,reverb:.46,chorus:.2,highpass:.12},
+ acid:{cutoff:.58,drive:.56,delay:.26,reverb:.14,crush:.12},
+ industrial:{cutoff:.86,drive:.74,delay:.27,reverb:.23,crush:.62,highpass:.18},
+ motion:{cutoff:.93,drive:.16,delay:.28,reverb:.35,chorus:.58,pan:.68}
+};
+const synthNames={attack:'Attack',decay:'Decay',sustain:'Sustain',release:'Release',cutoff:'Cutoff',resonance:'Resonance',env:'Filter env',glide:'Glide'};
+const cleanSynth=x=>Object.fromEntries(Object.entries(synthDefaults).map(([k,v])=>[k,k==='wave'?(['sawtooth','square','triangle','sine'].includes(x?.[k])?x[k]:v):Math.max(0,Math.min(1,Number.isFinite(x?.[k])?x[k]:v))]));
+const fxNames={cutoff:'Low-pass',drive:'Drive',delay:'Tempo delay',reverb:'Reverb',chorus:'Chorus',crush:'Bitcrusher',pan:'Auto-pan',highpass:'High-pass'};
 const midiNames=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
 const noteName=n=>midiNames[n%12]+(Math.floor(n/12)-1);
-const tempos={warehouse:137,machine:128,blank:137};
+const tempos={warehouse:137,machine:128,broken:135,dub:126,hardgroove:143,acid:136,blank:137};
 const patterns={
 warehouse:[[2,0,0,0,2,0,0,0,2,0,0,0,2,0,0,0],[0,0,0,0,2,0,0,0,0,0,0,0,2,0,0,0],[0,1,1,0,0,1,1,1,0,1,1,0,0,1,1,2],[0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0],[0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0],[2,0,1,0,0,1,0,2,0,1,0,1,2,0,1,0]],
 machine:[[2,0,0,0,1,0,0,1,2,0,0,0,1,0,0,0],[0,0,0,0,2,0,0,1,0,0,0,0,2,0,0,0],[1,0,1,1,0,1,0,1,1,0,1,1,0,1,0,2],[0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0],[0,1,0,0,0,0,0,1,0,0,1,0,0,1,0,0],[0,1,0,2,0,0,1,0,2,0,0,1,0,1,0,2]]
 };
+const fromHits=xs=>Array.from({length:16},(_,i)=>xs.includes(i)?(i%4===0?2:1):0);
+Object.assign(patterns,Object.fromEntries(Object.entries({
+  broken:[[0,6,8,11,14],[4,10,12],[1,2,5,7,9,13,15],[2,10,14],[3,5,11,14],[0,3,6,9,11,14]],
+  dub:[[0,4,8,12],[4,12],[2,6,10,14],[6,14],[7,15],[0,7,10]],
+  hardgroove:[[0,4,8,12,15],[3,4,11,12],[1,2,5,6,7,9,10,13,14,15],[2,6,10,14],[0,3,6,7,9,12,15],[1,4,7,8,10,13,15]],
+  acid:[[0,4,8,12],[4,12],[2,3,6,7,10,14,15],[2,10],[7,15],[0,1,3,4,6,7,8,10,13,14]]
+}).map(([k,rows])=>[k,rows.map(fromHits)])));
 const pitches=[43,43,43,43,43,38,43,44,43,43,43,41,43,43,38,43];
 const makeBank=(id='blank')=>({tracks:names.map((_,i)=>({steps:(patterns[id]?.[i]??Array(16).fill(0)).slice(),level:[.86,.60,.47,.52,.56,.66,.72][i],muted:false})),notes:pitches.slice(),slides:Array(16).fill(false)});
 const STORAGE='pressure-deck:v1';
@@ -43,11 +68,11 @@ const cl=(n,a,b)=>Math.min(b,Math.max(a,n));
 function load(){
   try{const x=JSON.parse(localStorage.getItem(STORAGE));if(!x||!Array.isArray(x.banks)||x.banks.length!==2)return null;
     const bank=b=>{const base=makeBank();b?.tracks?.slice(0,7).forEach((t,i)=>{if(!t)return;base.tracks[i]={steps:base.tracks[i].steps.map((_,j)=>cl(Number(t.steps?.[j])||0,0,2)|0),level:cl(Number.isFinite(t.level)?t.level:base.tracks[i].level,0,1),muted:!!t.muted}});base.notes=base.notes.map((n,j)=>cl(Number(b?.notes?.[j])||n,24,72)|0);base.slides=base.slides.map((_,j)=>!!b?.slides?.[j]);return base};
-    return {banks:x.banks.map(bank),bank:x.bank===1?1:0,bpm:cl(Number(x.bpm)||137,70,190),swing:cl(Number(x.swing)||0,0,60),fx:Object.fromEntries(Object.keys(defaults).map(k=>[k,cl(Number.isFinite(x.fx?.[k])?x.fx[k]:defaults[k],0,1)]))};
+    return {synth:cleanSynth(x.synth),fxBypass:!!x.fxBypass,division:[.5,1,1.5,2,3,4].includes(x.division)?x.division:3,banks:x.banks.map(bank),bank:x.bank===1?1:0,bpm:cl(Number(x.bpm)||137,70,190),swing:cl(Number(x.swing)||0,0,60),fx:Object.fromEntries(Object.keys(defaults).map(k=>[k,cl(Number.isFinite(x.fx?.[k])?x.fx[k]:defaults[k],0,1)]))};
   }catch{return null}
 }
-let state=load()??{banks:[makeBank('warehouse'),makeBank('machine')],bank:0,bpm:137,swing:12,fx:{...defaults}};
-let loops=[null,null,null],loopBusy=-1;
+let state=load()??{synth:{...synthDefaults},fxBypass:false,division:3,banks:[makeBank('warehouse'),makeBank('machine')],bank:0,bpm:137,swing:12,fx:{...defaults}};
+let loops=Array(6).fill(null),loopBusy=-1,loopBank=0,loopSelection=0,loopUndo=Array(6).fill(false),loopEpoch=0,loopLoaded=false,loopStoreReady=false;
 let active=state.bank,queued=null,track=0,step=0,last=-1,playing=false,starting=false,solo=-1,accent=false,throwing=false,sample=null,pointer=null,history=[],fullTried=false;
 const data=()=>state.banks[state.bank];
 function save(){try{localStorage.setItem(STORAGE,JSON.stringify(state))}catch{}}
@@ -56,7 +81,7 @@ function snapshot(){history.push(JSON.stringify(state));if(history.length>24)his
 const audio=new Engine(i=>{last=i;showHead();$('signal').textContent='LIVE · '+String(i+1).padStart(2,'0');if(i===0)renderBanks()});
 function audible(i){
   if(i===0&&queued!==null){active=queued;queued=null}
-  const b=state.banks[active];return {...b,tracks:b.tracks.map((t,k)=>({...t,muted:solo>=0?solo!==k:t.muted})),bpm:state.bpm,swing:state.swing/100,fx:{...state.fx,throw:throwing},sample,loops};
+  const b=state.banks[active];return {...b,tracks:b.tracks.map((t,k)=>({...t,muted:solo>=0?solo!==k:t.muted})),bpm:state.bpm,swing:state.swing/100,fx:{...state.fx,throw:throwing,bypass:state.fxBypass,division:state.division},synth:state.synth,sample,loops};
 }
 const html=(t,i)=>'<span>'+codes[i]+' <small>'+names[i]+'</small></span><span class="mini" aria-hidden="true">'+t.steps.map(s=>s?'<i class="on"></i>':'<i></i>').join('')+'</span>';
 const perf=$('playpads');
@@ -82,7 +107,7 @@ function render(){
   $('voice').textContent=names[track];$('mute').setAttribute('aria-pressed',String(t.muted));$('solo').setAttribute('aria-pressed',String(solo===track));$('accent').setAttribute('aria-pressed',String(accent));
   $('bass-note').hidden=track!==5;$('note').value=bank.notes[step];$('level').value=Math.round(t.level*100);
   keys.forEach((b,i)=>{const level=t.steps[i];b.classList.toggle('on',!!level);b.classList.toggle('strike',level===2);b.classList.toggle('chosen',track===5&&i===step);b.setAttribute('aria-pressed',String(level>0));b.setAttribute('aria-label',`${names[track]} step ${i+1}${level===2?', accented':''}${track===5?', '+noteName(bank.notes[i]):''}`);b.innerHTML='<span>'+String(i+1).padStart(2,'0')+'</span>'+(track===5&&level?'<small>'+noteName(bank.notes[i])+'</small>':level===2?'<small>◆</small>':'')});
-  showHead();$('bpm').value=state.bpm;$('swing').value=state.swing;$('swing-value').value=state.swing+'%';for(const k of Object.keys(defaults))updateEffect(k);
+  showHead();$('bpm').value=state.bpm;$('swing').value=state.swing;$('swing-value').value=state.swing+'%';for(const k of Object.keys(defaults))updateEffect(k);renderSynth();
 }
 function writeStep(i,forced){
   const t=data().tracks[track];step=i;
@@ -110,16 +135,64 @@ $('swing').oninput=()=>{state.swing=Number($('swing').value);$('swing-value').va
 for(let n=24;n<=72;n++)$('note').add(new Option(noteName(n),n));
 $('note').onchange=()=>{snapshot();data().notes[step]=Number($('note').value);if(!data().tracks[track].steps[step])data().tracks[track].steps[step]=1;save();render()};
 $('copy').onclick=()=>{snapshot();state.banks[1-state.bank]=structuredClone(data());save();say('Pattern copied to bank '+(state.bank?'A':'B')+'.')};
-$('undo').onclick=()=>{if(!history.length)return;state=JSON.parse(history.pop());if(playing)queued=state.bank===active?null:state.bank;else active=state.bank;save();render();$('undo').disabled=!history.length;say('Previous edit restored.')};
+$('undo').onclick=()=>{if(!history.length)return;state=JSON.parse(history.pop());if(playing)queued=state.bank===active?null:state.bank;else active=state.bank;save();render();renderRack();applyFX();$('undo').disabled=!history.length;say('Previous edit restored.')};
 $('preset').onchange=()=>{const id=$('preset').value;if(!id)return;snapshot();state.banks[state.bank]=makeBank(id);state.bpm=tempos[id];save();$('preset').value='';render();say(id==='blank'?'This bank is now empty.':'Preset loaded in this bank.')};
 function updateEffect(k){const el=$('fx-'+k);el.value=Math.round(state.fx[k]*100);$('out-'+k).value=el.value+'%';$('dial-'+k).style.setProperty('--angle',(-135+state.fx[k]*270)+'deg')}
-function applyFX(){audio.setFX({...state.fx,throw:throwing})}
-for(const [k,label] of Object.entries(fxNames)){const box=document.createElement('div');box.className='effect';box.innerHTML=`<label for="fx-${k}">${label}<output id="out-${k}"></output></label><div class="effect-control"><span id="dial-${k}" class="dial" aria-hidden="true"></span><input id="fx-${k}" aria-label="${label}" type="range" min="0" max="100"></div>`;$('effects').append(box);$('fx-'+k).oninput=()=>{state.fx[k]=Number($('fx-'+k).value)/100;updateEffect(k);applyFX();save()};const dial=$('dial-'+k);let grab;
+function applyFX(){audio.setFX({...state.fx,throw:throwing,bypass:state.fxBypass,division:state.division})}
+for(const [k,label] of Object.entries(fxNames)){const box=document.createElement('div');box.className='effect';box.innerHTML=`<label for="fx-${k}">${label}<output id="out-${k}"></output></label><div class="effect-control"><span id="dial-${k}" class="dial" aria-hidden="true"></span><input id="fx-${k}" aria-label="${label}" type="range" min="0" max="100"></div>`;$('effects').append(box);$('fx-'+k).oninput=()=>{state.fx[k]=Number($('fx-'+k).value)/100;$('fx-style').value='custom';updateEffect(k);applyFX();save()};const dial=$('dial-'+k);let grab;
 dial.onpointerdown=e=>{if(e.button!==0)return;dial.setPointerCapture(e.pointerId);grab={y:e.clientY,v:state.fx[k]};};
-dial.onpointermove=e=>{if(!grab)return;state.fx[k]=cl(grab.v+(grab.y-e.clientY)/110,0,1);updateEffect(k);applyFX();save()};
+dial.onpointermove=e=>{if(!grab)return;state.fx[k]=cl(grab.v+(grab.y-e.clientY)/110,0,1);$('fx-style').value='custom';updateEffect(k);applyFX();save()};
 dial.onlostpointercapture=()=>{grab=null};dial.ondblclick=()=>{state.fx[k]=defaults[k];updateEffect(k);applyFX();save()};
 }
-$('reset-fx').onclick=()=>{snapshot();state.fx={...defaults};save();render();applyFX()};
+$('reset-fx').onclick=()=>{snapshot();state.fx={...defaults};state.fxBypass=false;state.division=3;$('fx-style').value='custom';save();render();renderRack();applyFX()};
+function renderRack(){
+  const mod=$('fx-rack').value==='motion';
+  Object.keys(fxNames).forEach((key,i)=>{$('fx-'+key).closest('.effect').hidden=mod?i<4:i>=4});
+  $('fx-bypass').setAttribute('aria-pressed',String(state.fxBypass));$('fx-division').value=String(state.division);
+}
+$('fx-rack').onchange=renderRack;
+$('fx-division').onchange=()=>{snapshot();state.division=Number($('fx-division').value);applyFX();save()};
+$('fx-bypass').onclick=()=>{snapshot();state.fxBypass=!state.fxBypass;renderRack();applyFX();save()};
+$('fx-style').onchange=()=>{
+  const patch=fxPatches[$('fx-style').value];if(!patch)return;
+  snapshot();state.fx={cutoff:1,drive:0,delay:0,reverb:0,chorus:0,crush:0,pan:0,highpass:0,...patch};
+  state.fxBypass=false;render();renderRack();applyFX();save()
+};
+renderRack();
+let octave=2,writeNotes=false;
+for(let i=0;i<16;i++)$('synth-step').add(new Option(String(i+1),String(i)));
+const synthKeys=Array.from({length:12},(_,i)=>{
+  const b=document.createElement('button');b.className='synth-key'+([1,3,6,8,10].includes(i)?' sharp':'');
+  const hit=()=>{
+    const note=(octave+1)*12+i, bank=data();
+    if(writeNotes){snapshot();bank.notes[step]=note;if(!bank.tracks[5].steps[step])bank.tracks[5].steps[step]=1;save();render()}
+    const notes=bank.notes.slice();notes[step]=note;
+    b.classList.remove('fired');requestAnimationFrame(()=>b.classList.add('fired'));
+    audio.audition(5,{...audible(-1),tracks:bank.tracks,notes,slides:bank.slides,selectedStep:step}).catch(e=>say(e.message));
+  };
+  b.onpointerdown=e=>{if(e.button===0)hit()};b.onclick=e=>{if(e.detail===0)hit()};
+  $('synth-keys').append(b);return b
+});
+for(const [k,label] of Object.entries(synthNames)){
+  const wrap=document.createElement('label');wrap.className='synth-param';
+  wrap.innerHTML=`${label}<output id="synth-value-${k}"></output><input id="synth-${k}" aria-label="${label}" type="range" min="0" max="100">`;
+  $('synth-controls').append(wrap);
+  $('synth-'+k).oninput=()=>{state.synth[k]=Number($('synth-'+k).value)/100;$('synth-preset').value='custom';renderSynth();save()};
+}
+function renderSynth(){
+  $('synth-wave').value=state.synth.wave;$('synth-oct').value='C'+octave;
+  $('synth-step').value=String(step);$('synth-write').setAttribute('aria-pressed',String(writeNotes));
+  $('synth-slide').setAttribute('aria-pressed',String(!!data().slides[step]));
+  synthKeys.forEach((b,i)=>{b.textContent=midiNames[i];b.setAttribute('aria-label','Play synth '+midiNames[i]+octave)});
+  for(const k of Object.keys(synthNames)){const n=Math.round(state.synth[k]*100);$('synth-'+k).value=n;$('synth-value-'+k).value=n+'%'}
+}
+$('oct-down').onclick=()=>{octave=Math.max(1,octave-1);renderSynth()};
+$('oct-up').onclick=()=>{octave=Math.min(4,octave+1);renderSynth()};
+$('synth-step').onchange=()=>{step=Number($('synth-step').value);render()};
+$('synth-write').onclick=()=>{writeNotes=!writeNotes;renderSynth()};
+$('synth-slide').onclick=()=>{snapshot();data().slides[step]=!data().slides[step];save();render()};
+$('synth-wave').onchange=()=>{snapshot();state.synth.wave=$('synth-wave').value;$('synth-preset').value='custom';save();render()};
+$('synth-preset').onchange=()=>{const patch=synthPatches[$('synth-preset').value];if(!patch)return;snapshot();state.synth={...patch};save();render()};
 function setThrow(v){throwing=v;$('throw').setAttribute('aria-pressed',String(v));applyFX()}
 $('throw').onpointerdown=e=>{$('throw').setPointerCapture(e.pointerId);setThrow(true)};
 for(const ev of ['pointerup','pointercancel','lostpointercapture','blur'])$('throw').addEventListener(ev,()=>setThrow(false));
@@ -139,7 +212,7 @@ async function transport(){
 }
 $('play').onclick=transport;
 document.addEventListener('keydown',e=>{if(e.repeat||e.metaKey||e.ctrlKey||e.altKey||e.target.closest('button,input,select,a'))return;if(e.code==='Space'){e.preventDefault();transport()}else if(/^Digit[1-7]$/.test(e.code)){e.preventDefault();physicalPads[Number(e.code.at(-1))-1].click()}});
-$('wav').onclick=async()=>{const b=$('wav');b.disabled=true;say('Rendering four bars…');try{const s={...audible(-1),...data(),tracks:data().tracks.map((t,i)=>({...t,muted:solo>=0?solo!==i:t.muted})),sample};const blob=await audio.exportWav(s,4);const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='pressure-deck-'+(state.bank?'B':'A')+'.wav';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);say('Four-bar WAV exported.')}catch(e){console.error(e);say('Couldn’t export WAV on this browser.')}finally{b.disabled=false}};
+$('wav').onclick=async()=>{const b=$('wav');b.disabled=true;const bars=loops.some(x=>x&&!x.muted&&x.bars===4&&x.halfSpeed)?8:4;say('Rendering '+bars+' bars…');try{const s={...audible(-1),...data(),tracks:data().tracks.map((t,i)=>({...t,muted:solo>=0?solo!==i:t.muted})),sample};const blob=await audio.exportWav(s,bars);const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='pressure-deck-'+(state.bank?'B':'A')+'.wav';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);say(bars+'-bar WAV exported.')}catch(e){console.error(e);say('Couldn’t export WAV on this browser.')}finally{b.disabled=false}};
 let mp3File=null;
 const clockText=n=>Math.floor(n/60)+':'+String(Math.floor(n)%60).padStart(2,'0');
 const recorder=new SessionRecorder(audio,{
@@ -157,6 +230,10 @@ const recorder=new SessionRecorder(audio,{
 $('mp3-record').onclick=()=>{if(recorder.state==='recording')recorder.stop();else void recorder.start()};
 $('mp3-save').onclick=()=>{if(!mp3File)return;const url=URL.createObjectURL(mp3File.blob),a=document.createElement('a');a.href=url;a.download=mp3File.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);$('mp3-status').textContent='MP3 download started · '+clockText(mp3File.seconds);};
 window.addEventListener('pagehide',()=>recorder.cancel());
+$('midi-export').onclick=()=>{
+  const blob=acidMidi(data(),state.bpm,state.swing/100),url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download='pressure-deck-acid-'+(state.bank?'B':'A')+'.mid';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);say('Acid bass MIDI download started.')
+};
 const mic=new MicSampler();let recording=false,monitor;
 function showSample(msg){$('preview-sample').disabled=!sample;$('clear-sample').disabled=!sample;$('sample-status').textContent=msg??(sample?`${(sample.pcm.length/sample.sampleRate).toFixed(2)}s clip · stored on this device`:'Record a sound and sequence it on the Mic voice.')}
 function showRecord(){const b=$('record');b.setAttribute('aria-pressed',String(recording));b.textContent=recording?'■ Stop':'● Record'}
@@ -171,36 +248,78 @@ $('preview-sample').onclick=async()=>{if(!sample)return;try{const C=window.Audio
 $('clear-sample').onclick=async()=>{sample=null;try{await saveSample(null);showSample()}catch{showSample('Cleared for this session. Couldn’t delete the saved clip on this device.')}};
 window.addEventListener('pagehide',()=>mic.cancel());restoreSample().then(v=>{if(v&&!sample&&!recording){sample=v;showSample()}}).catch(()=>{});
 const loopSay=s=>{$('loop-status').textContent=s};
-const loopButtons=loops.map((_,i)=>{
+const loo=(offset)=>loopBank*3+offset;
+const availableBars=()=>[1,2,4].includes(Number($('loop-bars').value))?Number($('loop-bars').value):1;
+let showLoopEditor=false;
+function visitBank(index){loopBank=index;loopSelection=index*3;showLoopEditor=false;renderLoops()}
+$('loop-bank-a').onclick=()=>visitBank(0);
+$('loop-bank-b').onclick=()=>visitBank(1);
+function persistLoops(){loopEpoch++;if(!loopStoreReady)return Promise.reject(Error('Saved rack unavailable.'));return saveLoops(loops.slice()).then(async()=>{loopUndo=await loadLoopUndo();renderLoops()})}
+const loopButtons=Array.from({length:3},(_,offset)=>{
   const div=document.createElement('div');div.className='loop-pad';
-  div.innerHTML=`<span class="loop-name">PAD ${i+1}</span><span class="loop-state"></span><button class="capture"></button><div class="loop-actions"><button class="loop-mute">Mute</button><button class="loop-remove">Clear</button></div>`;
+  div.innerHTML='<span class="loop-name"></span><span class="loop-state"></span><button class="capture"></button><div class="loop-actions"><button class="loop-mute">Mute</button><button class="loop-remove">Clear</button></div><button class="loop-config">Edit</button>';
   $('loops').append(div);
-  const capture=div.querySelector('.capture'),mute=div.querySelector('.loop-mute'),remove=div.querySelector('.loop-remove');
-  capture.setAttribute('aria-label','Capture loop on pad '+(i+1));mute.setAttribute('aria-label','Mute loop pad '+(i+1));remove.setAttribute('aria-label','Clear loop pad '+(i+1));
+  const capture=div.querySelector('.capture'),mute=div.querySelector('.loop-mute'),remove=div.querySelector('.loop-remove'),edit=div.querySelector('.loop-config');
+  edit.onclick=()=>{const i=loo(offset);showLoopEditor=!(showLoopEditor&&loopSelection===i);loopSelection=i;renderLoops()};
   capture.onclick=async()=>{
-    if(loopBusy!==-1)return;
-    loopBusy=i;renderLoops();loopSay('Capturing the current pattern…');
+    if(!loopLoaded||loopBusy!==-1)return;
+    const i=loo(offset),bars=availableBars();loopBusy=i;renderLoops();loopSay('Rendering '+bars+' bar'+(bars===1?'':'s')+'…');
     try{
-      const current=data(), source={...audible(-1),...current,tracks:current.tracks.map((t,k)=>({...t,steps:t.steps.slice(),muted:solo>=0?solo!==k:t.muted})),notes:current.notes.slice(),slides:current.slides.slice(),loops:[]};
-      loops[i]=await captureLoop(audio,source);
-      try{await saveLoops(loops);loopSay('Pad '+(i+1)+' ready. It joins at the next bar.');}catch{loopSay('Loop ready for this session. Local storage unavailable.')}
+      const type=$('loop-source').value, current=type==='current'?data():makeBank(type);
+      const source={...audible(-1),...current,tracks:current.tracks.map((t,k)=>({...t,steps:t.steps.slice(),muted:type==='current'&&solo>=0?solo!==k:t.muted})),notes:current.notes.slice(),slides:current.slides.slice(),fx:{...state.fx,bypass:state.fxBypass,division:state.division},loops:[]};
+      loops[i]=await captureLoop(audio,source,bars);
+      try{await persistLoops();loopSay('Pad '+(i+1)+' ready for the next downbeat.');}catch{loopSay('Loop ready for this session. Local storage unavailable.')}
     }catch(e){loopSay(e?.message||'Could not capture the loop.')}
     finally{loopBusy=-1;renderLoops()}
   };
-  mute.onclick=()=>{if(!loops[i])return;loops[i]={...loops[i],muted:!loops[i].muted};renderLoops();saveLoops(loops).catch(()=>{});};
-  remove.onclick=async()=>{loops[i]=null;renderLoops();try{await saveLoops(loops);loopSay('Pad '+(i+1)+' cleared.')}catch{loopSay('Pad cleared for this session. Local deletion failed.')}};
-  return {div,capture,mute,remove,label:div.querySelector('.loop-state')};
+  mute.onclick=()=>{const i=loo(offset);if(!loops[i])return;loops[i]={...loops[i],muted:!loops[i].muted};renderLoops();persistLoops().catch(()=>loopSay('Changed for this session. Local storage unavailable.'));};
+  remove.onclick=async()=>{const i=loo(offset);
+    if(!loops[i]&&loopUndo[i]){try{loops=await undoLoopDelete(i);loopUndo=await loadLoopUndo();renderLoops();loopSay('Pad '+(i+1)+' restored.')}catch{loopSay('Could not restore that pad.')}return}
+    if(!loops[i])return;
+    loops[i]=null;renderLoops();try{await persistLoops();loopSay('Pad '+(i+1)+' cleared. Undo is available until reload.')}catch{loopSay('Pad cleared for this session. Local deletion failed.')}
+  };
+  return {div,capture,mute,remove,edit,name:div.querySelector('.loop-name'),label:div.querySelector('.loop-state')};
 });
-function renderLoops(){loopButtons.forEach(({div,capture,mute,remove,label},i)=>{
-  const slot=loops[i];
-  div.classList.toggle('loaded',!!slot&&!slot.muted);
-  capture.textContent=loopBusy===i?'Capturing…':slot?'Replace':'Capture';
-  capture.disabled=loopBusy!==-1;mute.disabled=remove.disabled=!slot||loopBusy===i;
-  mute.textContent=slot?.muted?'Unmute':'Mute';mute.setAttribute('aria-pressed',String(!!slot?.muted));
-  label.textContent=slot?('1 BAR · '+(slot.muted?'MUTED':slot.bpm+' BPM')):'EMPTY';
-})}
+function renderLoops(){
+  $('loop-bank-a').setAttribute('aria-pressed',String(loopBank===0));$('loop-bank-b').setAttribute('aria-pressed',String(loopBank===1));
+  loopButtons.forEach(({div,capture,mute,remove,edit,name,label},offset)=>{
+    const i=loo(offset),slot=loops[i];
+    name.textContent='PAD '+(i+1);div.classList.toggle('loaded',!!slot&&!slot.muted);
+    div.classList.toggle('picked',showLoopEditor&&loopSelection===i);
+    capture.setAttribute('aria-label','Capture loop on pad '+(i+1));mute.setAttribute('aria-label','Mute loop pad '+(i+1));remove.setAttribute('aria-label',(slot?'Clear':'Undo clear on')+' loop pad '+(i+1));edit.setAttribute('aria-label','Edit loop pad '+(i+1));
+    capture.textContent=loopBusy===i?'Working…':slot?'Replace':'Capture';capture.disabled=!loopLoaded||loopBusy!==-1;
+    mute.disabled=!slot||loopBusy===i;remove.disabled=(!slot&&!loopUndo[i])||loopBusy===i;
+    mute.textContent=slot?.muted?'Unmute':'Mute';mute.setAttribute('aria-pressed',String(!!slot?.muted));
+    remove.textContent=!slot&&loopUndo[i]?'Undo':'Clear';
+    label.textContent=slot?((slot.bars??1)+' BAR · '+(slot.muted?'MUTED':slot.bpm+' BPM')):'EMPTY';
+  });
+  const slot=loops[loopSelection];
+  $('loop-editor').hidden=!showLoopEditor;
+  $('loop-edit-name').textContent='PAD '+(loopSelection+1);
+  $('loop-reverse').setAttribute('aria-pressed',String(!!slot?.reverse));$('loop-half').setAttribute('aria-pressed',String(!!slot?.halfSpeed));
+  $('loop-level').value=Math.round((slot?.level??1)*100);$('loop-pan').value=Math.round((slot?.pan??0)*100);
+  for(const id of ['loop-level','loop-pan','loop-reverse','loop-half','loop-export'])$(id).disabled=!slot||loopBusy===loopSelection;
+  $('loop-import').disabled=!loopLoaded||loopBusy!==-1;
+}
+function tweakLoop(changes){const i=loopSelection;if(!loops[i])return;loops[i]={...loops[i],...changes};renderLoops();persistLoops().catch(()=>loopSay('Changed for this session. Local storage unavailable.'))}
+$('loop-level').onchange=()=>tweakLoop({level:Number($('loop-level').value)/100});
+$('loop-pan').onchange=()=>tweakLoop({pan:Number($('loop-pan').value)/100});
+$('loop-reverse').onclick=()=>tweakLoop({reverse:!loops[loopSelection]?.reverse});
+$('loop-half').onclick=()=>tweakLoop({halfSpeed:!loops[loopSelection]?.halfSpeed});
+$('loop-export').onclick=()=>{
+  try{const blob=loopWav(loops[loopSelection]);const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='pressure-deck-loop-'+(loopSelection+1)+'.wav';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)}
+  catch(e){loopSay(e.message||'Could not export the loop.')}
+};
+$('loop-import').onclick=()=>$('loop-file').click();
+$('loop-file').onchange=async()=>{
+  const input=$('loop-file'),file=input.files[0];input.value='';if(!file||!loopLoaded||loopBusy!==-1)return;
+  const i=loopSelection,bars=availableBars();loopBusy=i;renderLoops();loopSay('Decoding imported audio…');
+  try{loops[i]=await importLoop(file,state.bpm,bars);await persistLoops();loopSay('Imported to pad '+(i+1)+' · fitted to '+bars+' bar'+(bars===1?'':'s')+'.')}
+  catch(e){loopSay(e.message||'Could not import this audio.')}
+  finally{loopBusy=-1;renderLoops()}
+};
 renderLoops();
-loadLoops().then(v=>{if(loopBusy===-1&&loops.every(x=>!x)&&Array.isArray(v)&&v.length===3){loops=v;renderLoops()}}).catch(()=>{});
+Promise.all([loadLoops(),loadLoopUndo()]).then(([v,undo])=>{if(!loopEpoch&&loopBusy===-1&&Array.isArray(v)&&v.length===6){loops=v;loopUndo=undo;loopStoreReady=true}}).catch(()=>loopSay('Saved pads could not be opened.')).finally(()=>{loopLoaded=true;renderLoops()});
 const screen=$('scope'),c=screen.getContext('2d'),wave=new Uint8Array(512);
 function scope(){
   const w=screen.width,h=screen.height;c.clearRect(0,0,w,h);c.strokeStyle='#26455a';c.lineWidth=1;

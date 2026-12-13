@@ -93,7 +93,9 @@ function instrument(ctx, destination) {
   const kit = makeKit(ctx);
   const fx = buildFX(ctx, destination);
   const voices = [];
-  const loops = [];
+  const loops = Array(6).fill(null);
+  let barNumber = -1;
+  let gridPitch = null, keyPitch = null;
   let previousNote = null;
   let lastSettings = null;
   let take = null;
@@ -106,7 +108,7 @@ function instrument(ctx, destination) {
   }
   function choke(id, when) {
     const old = voices[id];
-    if (old && when < old.end && (id < 7 || id >= 16 || old.end-when > .003)) {
+    if (old && when < old.end) {
       old.node.gain.setValueAtTime(old.volume, when);
       old.node.gain.linearRampToValueAtTime(0, when+.004);
       old.source.stop(when+.005);
@@ -125,15 +127,9 @@ function instrument(ctx, destination) {
     if (id >= 6) {
       node.gain.setValueAtTime(0,at);
       node.gain.linearRampToValueAtTime(amplitude,at+Math.min(.002,span*.2));
-      if (id >= 7) {
-        node.gain.setValueAtTime(amplitude,at+Math.max(span*.8,span-.003));
-        node.gain.linearRampToValueAtTime(0,at+span);
-      }
     }
-    // Captures already contain the room, echoes and compressor look-ahead.
-    // The protected loop return keeps those prints in phase with the kit.
     source.connect(node);
-    node.connect(id >= 7 && fx.loopInput ? fx.loopInput : fx.input);
+    node.connect(fx.input);
     source.start(at);
     voices[key] = { source, node, volume: amplitude, end: at + span };
   }
@@ -147,65 +143,176 @@ function instrument(ctx, destination) {
     }
     hit(6, at, amplitude * .67, take.buffer, 1, pad);
   }
-  // Printed loops are bar-length clips. Never free-run them: a rounding error
-  // of even a single sample per bar would otherwise accumulate against the kit.
+  // A pad has its own launch downbeat. A two-bar clip armed midway through
+  // bar 3 plays 1/2 on transport bars 4/5, independently of the other pads.
+  function fadePad(pad, at) {
+    const voice = pad?.voice;
+    if (!voice) return;
+    voice.gate.gain.setValueAtTime(1, at);
+    voice.gate.gain.linearRampToValueAtTime(0, at+.003);
+    voice.source.stop(at+.004);
+    pad.voice = null;
+  }
+
+  function launch(pad, slot, at, bpm) {
+    if (!pad.buffer || pad.reverse !== !!slot.reverse) {
+      const { pcm, right, sampleRate } = pad;
+      const stereo = right?.length === pcm.length;
+      const buffer = ctx.createBuffer(stereo ? 2 : 1, pcm.length, sampleRate);
+      for (let ch=0; ch<buffer.numberOfChannels; ch++) {
+        const data = buffer.getChannelData(ch);
+        data.set(ch ? right : pcm);
+        if (slot.reverse) data.reverse(); // never mutate original takes or an undo copy
+      }
+      pad.buffer = buffer;
+      pad.reverse = !!slot.reverse;
+    }
+    const bars = [1,2,4].includes(slot.bars) ? slot.bars : 1;
+    const span = bars * (slot.halfSpeed ? 2 : 1);
+    const source = ctx.createBufferSource(), amp = ctx.createGain(), gate = ctx.createGain();
+    const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    source.buffer = pad.buffer;
+    // Use measured frames instead of nominal clip BPM to cancel rounding in
+    // imported files. The ratio follows the deck and is exact at every restart.
+    const factor = pad.buffer.duration / (240 * span);
+    source.playbackRate.value = bpm * factor;
+    source.loop = true;
+    const level = .61 * unit(slot.level ?? 1);
+    const pan = clamp(Number(slot.pan) || 0, -1, 1);
+    amp.gain.value = level;
+    if (panner) panner.pan.value = pan;
+    gate.gain.setValueAtTime(0, at);
+    gate.gain.linearRampToValueAtTime(1, at+.003);
+    source.connect(amp);
+    if (panner) amp.connect(panner).connect(gate);
+    else amp.connect(gate);
+    // Already printed clips bypass a second compressor's look-ahead and FX.
+    gate.connect(fx.loopInput || fx.input);
+    source.start(at);
+    pad.voice = { source, amp, gate, panner, level, pan, bpm, factor, bars,
+      halfSpeed:!!slot.halfSpeed, nextBar:barNumber+span };
+  }
+
   function playLoops(state, step, at) {
-    for (let i=0; i<3; i++) {
+    if (step===0) barNumber++;
+    const bpm = tempo(state);
+    for (let i=0; i<loops.length; i++) {
       const slot = state.loops?.[i];
-      const id = 7+i;
+      let pad = loops[i];
       if (!slot?.pcm?.length || !Number.isFinite(slot.sampleRate) ||
           slot.sampleRate < 8000 || slot.sampleRate > 192000) {
-        if (loops[i]) { choke(id, at); loops[i]=null; }
+        if (pad) { fadePad(pad, at); loops[i]=null; }
         continue;
       }
       const { pcm, right, sampleRate } = slot;
-      const old = loops[i];
-      if (old && (old.pcm !== pcm || old.right !== right || old.sampleRate !== sampleRate)) {
-        choke(id, at); loops[i]=null;
+      if (!pad || pad.pcm !== pcm || pad.right !== right || pad.sampleRate !== sampleRate) {
+        fadePad(pad, at);
+        pad = loops[i] = { pcm, right, sampleRate };
       }
-      if (slot.muted) { choke(id, at); continue; }
-      if (step) continue;
-      if (!loops[i]) {
-        const stereo = right?.length === pcm.length;
-        const buffer = ctx.createBuffer(stereo ? 2 : 1, pcm.length, sampleRate);
-        buffer.getChannelData(0).set(pcm);
-        if (stereo) buffer.getChannelData(1).set(right);
-        loops[i] = { pcm, right, sampleRate, buffer };
+      if (slot.muted) { fadePad(pad, at); continue; }
+      const v = pad.voice;
+      if (step===0 && (!v || barNumber>=v.nextBar || pad.reverse!==!!slot.reverse ||
+          v.halfSpeed!==!!slot.halfSpeed || v.bars!==(slot.bars || 1))) {
+        fadePad(pad, at);
+        launch(pad, slot, at, bpm);
+        continue;
       }
-      const rate = tempo(state) / clamp(Number(slot.bpm) || tempo(state), 40, 300);
-      hit(id, at, .61 * unit(slot.level ?? 1), loops[i].buffer, rate);
+      if (!v) continue; // armed for the next downbeat
+      const level = .61 * unit(slot.level ?? 1);
+      const pan = clamp(Number(slot.pan) || 0,-1,1);
+      if (v.bpm!==bpm) {
+        v.source.playbackRate.setValueAtTime(bpm * v.factor, at);
+        v.bpm=bpm;
+      }
+      if (v.level!==level) {
+        v.amp.gain.setTargetAtTime(level, at, .008);
+        v.level=level;
+      }
+      if (v.pan!==pan && v.panner) {
+        v.panner.pan.setTargetAtTime(pan, at, .008);
+        v.pan=pan;
+      }
     }
   }
+  function dispose() {
+    // Looping source nodes must be stopped, not merely disconnected.
+    for (const pad of loops) {
+      if (pad?.voice) {
+        pad.voice.source.stop();
+        pad.voice.gate.disconnect();
+      }
+    }
+    loops.fill(null);
+    fx.dispose?.();
+  }
+
   function acid(state, step, at, duration, amplitude, accent, kick, pad=false) {
+    const s = state.synth;
     const midi = clamp(Number(state.notes?.[step]) || 43, 12, 96);
     const hz = 440 * Math.pow(2, (midi - 69)/12);
     const sliding = !pad && state.slides?.[step] && previousNote !== null;
     const next = (step+1)%16;
     const tied = !pad && state.slides?.[next] && state.tracks[5].steps[next];
-    const gate = duration * (tied ? 1 : accent ? .92 : .77);
+    const attack = .0016 + .375 * unit(s?.attack ?? .08)**2;
+    const decay = .008 + .46 * unit(s?.decay ?? .42)**2;
+    const sustain = unit(s?.sustain ?? .65);
+    const release = tied ? .006 : .004 + 1.44 * unit(s?.release ?? .12)**2;
+    const gate = pad && s ? Math.max(.24, attack + decay + .12) : duration * (tied ? 1 : accent ? .92 : .77);
     const osc = ctx.createOscillator(), lp = ctx.createBiquadFilter();
     const grit = ctx.createWaveShaper(), vca = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(sliding ? previousNote : hz, at);
-    if (sliding) osc.frequency.exponentialRampToValueAtTime(hz, at + duration*.6);
-    if (!pad) previousNote = hz;
+    osc.type = ['square','sine','triangle'].includes(s?.wave) ? s.wave : 'sawtooth';
+
+    // Keyboard and grid have independent pitch histories. A played chord or
+    // audition must not change a pending bass slide in the pattern.
+    const prior = pad ? keyPitch : gridPitch;
+    const glide = unit(s?.glide);
+    const from = sliding ? previousNote : glide && prior && at-prior.at < 1.2 ? prior.hz : hz;
+    const sweep = Math.max(sliding ? duration*.6 : 0, .32 * glide**2);
+    osc.frequency.setValueAtTime(from, at);
+    if (sweep && from!==hz) osc.frequency.exponentialRampToValueAtTime(hz, at+sweep);
+    if (pad) keyPitch = { hz, at };
+    else { previousNote = hz; gridPitch = { hz, at }; }
+
     lp.type = 'lowpass';
-    lp.Q.value = accent ? 13 : 10;
-    const base = Math.min(1900, hz*2.1 + 125);
-    const peak = Math.min(6900, base * (accent ? 10.2 : sliding ? 4 : 6.9));
+    lp.Q.value = -3 + 20 * unit(s?.resonance ?? .65) + (accent ? 3 : 0);
+    const max = Math.min(ctx.sampleRate * .43, s ? 16400 : 6900);
+    const base = clamp(Math.min(1900, hz*2.1 + 125) * 2**((unit(s?.cutoff ?? .5)-.5)*6), 45, max);
+    const ratio = (accent ? 10.2 : sliding ? 4 : 6.9) ** (unit(s?.env ?? .72)/.72);
+    const peak = Math.min(max, base * ratio);
+    const rise = s ? Math.min(gate*.75, attack) : .004;
     lp.frequency.setValueAtTime(base, at);
-    lp.frequency.exponentialRampToValueAtTime(peak, at+.004);
-    lp.frequency.exponentialRampToValueAtTime(base, at+gate);
+    lp.frequency.exponentialRampToValueAtTime(peak, at+rise);
+    lp.frequency.exponentialRampToValueAtTime(base, at+(s ? rise+decay : gate));
     grit.curve = kit.curve;
     const volume = amplitude * .40;
     vca.gain.setValueAtTime(0, at);
-    // Briefly duck under the kick transient rather than drowning it in bass.
-    vca.gain.linearRampToValueAtTime(volume * (kick ? .35 : 1), at+.004);
-    if (kick) vca.gain.linearRampToValueAtTime(volume, at + Math.min(.054, gate*.65));
-    vca.gain.linearRampToValueAtTime(volume * (tied ? .94 : .65), at+gate);
-    vca.gain.linearRampToValueAtTime(0, at+gate+(tied ? .006 : .025));
-    osc.connect(lp); lp.connect(grit); grit.connect(vca); vca.connect(fx.input);
-    osc.start(at); osc.stop(at+gate+.027);
+    osc.connect(lp); lp.connect(grit); grit.connect(vca);
+    if (!s) {
+      // Keep the original machine's envelope for patches saved without synth controls.
+      vca.gain.linearRampToValueAtTime(volume * (kick ? .35 : 1), at+.004);
+      if (kick) vca.gain.linearRampToValueAtTime(volume, at+Math.min(.054, gate*.65));
+      vca.gain.linearRampToValueAtTime(volume * (tied ? .94 : .65), at+gate);
+      vca.gain.linearRampToValueAtTime(0, at+gate+(tied ? .006 : .025));
+      vca.connect(fx.input);
+    } else {
+      // Short steps may end before attack/decay is finished. Release from
+      // the level actually reached instead of jumping to an arbitrary sustain.
+      const reached = volume * Math.min(1, gate / attack);
+      const fall = clamp(gate-attack, 0, decay);
+      const sustainLevel = tied ? Math.max(.94,sustain) : sustain;
+      const held = reached * (1 - (1-sustainLevel) * fall/decay);
+      vca.gain.linearRampToValueAtTime(reached, at+Math.min(gate, attack));
+      if (fall>0) vca.gain.linearRampToValueAtTime(held, at+attack+fall);
+      if (gate>attack+fall) vca.gain.setValueAtTime(held, at+gate);
+      vca.gain.linearRampToValueAtTime(0, at+gate+release);
+      if (kick) {
+        const duck = ctx.createGain();
+        duck.gain.setValueAtTime(.35, at);
+        duck.gain.linearRampToValueAtTime(1, at+Math.min(.054, gate*.65));
+        vca.connect(duck).connect(fx.input);
+      } else vca.connect(fx.input);
+    }
+    osc.start(at); osc.stop(at+gate+release+.003);
   }
   function trigger(i, state, step, at, length, amplitude, accent, kick, pad=false) {
     if (i<5) {
@@ -242,7 +349,7 @@ function instrument(ctx, destination) {
       trigger(i, state, step, at, length, amplitude, value===2, kick);
     }
   }
-  return { fx, effects, sequence, audition };
+  return { fx, effects, sequence, audition, dispose };
 }
 
 // Slice whole bars after pre-roll, preserving the previous loop's cymbals,
@@ -365,7 +472,7 @@ export class Engine {
     run.output.gain.linearRampToValueAtTime(0, now+.012);
     setTimeout(() => {
       run.output.disconnect();
-      run.rack.fx.dispose?.();
+      run.rack.dispose();
     }, 32);
   }
 
@@ -378,13 +485,16 @@ export class Engine {
     const ctx = new Offline(2, start + size, sr);
     const rack = instrument(ctx, ctx.destination);
     try {
+      // Only warm the live rack. Printed pads enter after its effects chain,
+      // so a four-bar capture must start on bar 1, not bar 3 of the print.
+      const warm = {...state, loops:[]};
       let at = 0;
       for (let i=0; i<(bars+2)*16; i++) {
         const step = i%16, length = duration(state, step);
-        rack.sequence(state, step, at, length);
+        rack.sequence(i<32 ? warm : state, step, at, length);
         at += length;
       }
       return pcmWav(await ctx.startRendering(), start, size);
-    } finally { rack.fx.dispose?.(); }
+    } finally { rack.dispose(); }
   }
 }
