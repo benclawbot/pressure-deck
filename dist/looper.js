@@ -130,7 +130,9 @@ function slot(data) {
     if (!(channel instanceof Float32Array) || channel.length !== frames ||
         channel.buffer.byteLength !== channel.byteLength) return false;
     if (checked.has(channel)) return true;
-    for (const n of channel) if (!Number.isFinite(n) || Math.abs(n) > 1) return false;
+    for (let i = 0; i < frames; i++) {
+      if (!Number.isFinite(channel[i]) || Math.abs(channel[i]) > 1) return false;
+    }
     checked.add(channel);
     return true;
   }
@@ -175,15 +177,17 @@ function transact(mode, action) {
     };
     open.onsuccess = () => {
       const db = open.result;
+      let tx;
       try {
         if (blocked) return;
-        const tx = db.transaction('rack', mode);
+        tx = db.transaction('rack', mode);
         const request = action(tx.objectStore('rack'));
-        tx.oncomplete = () => resolve(request.result);
+        tx.oncomplete = () => resolve(Array.isArray(request) ? request.map(r => r.result) : request.result);
         tx.onabort = () => reject(tx.error?.name === 'QuotaExceededError'
           ? new Error('Device storage full. Export this pad to keep a copy.')
           : tx.error || new Error('Local loop storage failed.'));
       } catch (error) {
+        tx?.abort();
         reject(error);
       } finally {
         db.close();
@@ -192,21 +196,49 @@ function transact(mode, action) {
   });
 }
 
-let pending = Promise.resolve(), previous;
+let pending = Promise.resolve(), previous, revision;
 const undo = empty();
 function serial(fn) {
   const result = pending.then(fn);
   pending = result.catch(() => {});
   return result;
 }
+function controls({ muted, reverse, halfSpeed, pan, level }) {
+  return { muted, reverse, halfSpeed, pan, level };
+}
 async function readRack() {
-  const rack = await transact('readonly', store => store.get('pads'));
-  if (rack === undefined) return empty();
+  const [rack, mixer] = await transact('readonly', store => [store.get('pads'), store.get('mixer')]);
+  if (rack === undefined) { revision = undefined; return empty(); }
   if (!Array.isArray(rack) || ![3, COUNT].includes(rack.length)) throw new Error('Invalid saved loop rack.');
-  return Array.from({ length: COUNT }, (_, i) => slot(rack[i]));
+  const stamp = rack.find(Boolean)?.rackId;
+  const settings = stamp && mixer?.rackId === stamp ? mixer.channels : null;
+  const result = Array.from({ length: COUNT }, (_, i) => {
+    const raw = rack[i];
+    return slot(raw && settings?.[i] ? { ...raw, ...controls(settings[i]) } : raw);
+  });
+  revision = stamp;
+  return result;
 }
 async function commit(next) {
-  await transact('readwrite', store => next.some(Boolean) ? store.put(next, 'pads') : store.delete('pads'));
+  // A full rack may exceed 40 MB. Keep mixer gestures off the expensive PCM
+  // write path. A revision ties the small optional overlay to its source audio.
+  const changedAudio = !revision || next.some((clip, i) => {
+    const before = previous[i];
+    return clip?.pcm !== before?.pcm || clip?.right !== before?.right ||
+      clip?.bpm !== before?.bpm || clip?.bars !== before?.bars || clip?.sampleRate !== before?.sampleRate;
+  });
+  if (changedAudio) {
+    const rackId = next.some(Boolean) ? (globalThis.crypto?.randomUUID?.() || Date.now() + ':' + Math.random()) : null;
+    await transact('readwrite', store => {
+      const saved = rackId ? store.put(next.map(x => x && { ...x, rackId }), 'pads') : store.delete('pads');
+      store.delete('mixer');
+      return saved;
+    });
+    revision = rackId;
+  } else {
+    const mixer = { rackId: revision, channels: next.map(x => x && controls(x)) };
+    await transact('readwrite', store => store.put(mixer, 'mixer'));
+  }
   // One volatile undo per removed pad. The saved rack itself holds no deleted
   // mic audio. A failed transaction never invalidates the previous good copy.
   next.forEach((clip, i) => {

@@ -100,21 +100,39 @@ export function buildFX(ctx, destination = ctx.destination) {
   const sends = filter('highpass', 225);
   cutoff.connect(sends);
   const send = gain(0);
-  const feedback = gain(.44);
-  // One stereo delay with crossed returns. The two taps share a single clock
-  // and feedback edge; separate cyclic DelayNodes can disagree by a render block.
-  const echoIn = own(ctx.createChannelMerger(2));
-  const echo = own(ctx.createDelay(2));
-  const returns = own(ctx.createChannelSplitter(2));
-  sends.connect(send).connect(echoIn, 0, 0);
-  echoIn.connect(echo).connect(filter('lowpass', 4700)).connect(returns);
-  [-.48, .48].forEach((pan, i) => {
-    const side = ctx.createStereoPanner ? own(ctx.createStereoPanner()) : gain();
-    if (side.pan) side.pan.value = pan;
-    returns.connect(side, i).connect(sum);
+  sends.connect(send);
+  // Each stereo lane has a fixed delay while audible. Retiming an inactive
+  // lane avoids a pitch bend in the echo; crossfading leaves the dry beat alone.
+  const echoes = [0, 1].map(i => {
+    const gate = gain(i ? 0 : 1), mix = gain(i ? 0 : 1), feedback = gain(.44);
+    const echoIn = own(ctx.createChannelMerger(2)), echo = own(ctx.createDelay(2));
+    const returns = own(ctx.createChannelSplitter(2));
+    send.connect(gate).connect(echoIn, 0, 0);
+    echoIn.connect(echo).connect(filter('lowpass', 4700)).connect(returns);
+    [-.48, .48].forEach((pan, ch) => {
+      const side = ctx.createStereoPanner ? own(ctx.createStereoPanner()) : gain();
+      if (side.pan) side.pan.value = pan;
+      returns.connect(side, ch).connect(mix);
+    });
+    mix.connect(sum);
+    returns.connect(feedback, 0).connect(echoIn, 0, 1);
+    returns.connect(gain(.49), 1).connect(filter('highpass', 270)).connect(echoIn, 0, 0);
+    return {gate, mix, feedback, echo};
   });
-  returns.connect(feedback, 0).connect(echoIn, 0, 1);
-  returns.connect(gain(.49), 1).connect(filter('highpass', 270)).connect(echoIn, 0, 0);
+  let echoLane=0, echoSeconds=null, echoReady=0;
+  function retimeEcho(seconds, at, initial){
+    if(initial){echoes.forEach(l=>{l.echo.delayTime.value=seconds});echoSeconds=seconds;return;}
+    if(Math.abs(seconds-echoSeconds)<.00001)return;
+    if(first){echoes.forEach(l=>l.echo.delayTime.setValueAtTime(seconds,at));echoSeconds=seconds;return;}
+    const old=echoes[echoLane],next=echoes[1-echoLane];
+    const switchAt=Math.max(at,echoReady);
+    next.echo.delayTime.setValueAtTime(seconds,switchAt);
+    old.gate.gain.setTargetAtTime(0,switchAt,.025);
+    next.gate.gain.setTargetAtTime(1,switchAt,.022);
+    old.mix.gain.setTargetAtTime(0,switchAt,.038);
+    next.mix.gain.setTargetAtTime(1,switchAt,.038);
+    echoReady=switchAt+.16;echoLane=1-echoLane;echoSeconds=seconds;
+  }
 
   const roomSend = gain(0);
   const convolver = own(ctx.createConvolver());
@@ -208,9 +226,9 @@ export function buildFX(ctx, destination = ctx.destination) {
     write(cutoff.Q, -3.01 + 4.5 * Math.sin(Math.PI * values.cutoff));
     // Alternating tempo-synced taps. Return gains stay open on release,
     // so a throw rings out naturally even when the regular send is zero.
-    write(echo.delayTime, 15 * values.division / tempo, .038);
+    retimeEcho(15 * values.division / tempo, when, init);
     write(send.gain, values.bypass ? 0 : values.throw ? .72 : .59 * delay ** 1.18, .006);
-    write(feedback.gain, values.throw ? .64 : .43 + .17 * delay, .05);
+    echoes.forEach(lane=>write(lane.feedback.gain, values.throw ? .64 : .43 + .17 * delay, .05));
     write(roomSend.gain, values.bypass ? 0 : .52 * reverb ** 1.13);
     write(chorusClock.frequency, tempo / 240, .025);
     write(chorusSend.gain, .57 * chorus);

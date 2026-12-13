@@ -138,11 +138,20 @@ $('copy').onclick=()=>{snapshot();state.banks[1-state.bank]=structuredClone(data
 $('undo').onclick=()=>{if(!history.length)return;state=JSON.parse(history.pop());if(playing)queued=state.bank===active?null:state.bank;else active=state.bank;save();render();renderRack();applyFX();$('undo').disabled=!history.length;say('Previous edit restored.')};
 $('preset').onchange=()=>{const id=$('preset').value;if(!id)return;snapshot();state.banks[state.bank]=makeBank(id);state.bpm=tempos[id];save();$('preset').value='';render();say(id==='blank'?'This bank is now empty.':'Preset loaded in this bank.')};
 function updateEffect(k){const el=$('fx-'+k);el.value=Math.round(state.fx[k]*100);$('out-'+k).value=el.value+'%';$('dial-'+k).style.setProperty('--angle',(-135+state.fx[k]*270)+'deg')}
-function applyFX(){audio.setFX({...state.fx,throw:throwing,bypass:state.fxBypass,division:state.division})}
-for(const [k,label] of Object.entries(fxNames)){const box=document.createElement('div');box.className='effect';box.innerHTML=`<label for="fx-${k}">${label}<output id="out-${k}"></output></label><div class="effect-control"><span id="dial-${k}" class="dial" aria-hidden="true"></span><input id="fx-${k}" aria-label="${label}" type="range" min="0" max="100"></div>`;$('effects').append(box);$('fx-'+k).oninput=()=>{state.fx[k]=Number($('fx-'+k).value)/100;$('fx-style').value='custom';updateEffect(k);applyFX();save()};const dial=$('dial-'+k);let grab;
+let fxFrame=0,fxSaveTimer=0;
+function flushFXSave(){clearTimeout(fxSaveTimer);fxSaveTimer=0;save()}
+function queueFXSave(){clearTimeout(fxSaveTimer);fxSaveTimer=setTimeout(flushFXSave,180)}
+window.addEventListener('pagehide',()=>{if(fxSaveTimer)flushFXSave()});
+function applyFX(){
+  if(fxFrame)return;
+  fxFrame=requestAnimationFrame(()=>{
+    fxFrame=0;audio.setFX({...state.fx,throw:throwing,bypass:state.fxBypass,division:state.division});
+  });
+}
+for(const [k,label] of Object.entries(fxNames)){const box=document.createElement('div');box.className='effect';box.innerHTML=`<label for="fx-${k}">${label}<output id="out-${k}"></output></label><div class="effect-control"><span id="dial-${k}" class="dial" aria-hidden="true"></span><input id="fx-${k}" aria-label="${label}" type="range" min="0" max="100"></div>`;$('effects').append(box);$('fx-'+k).oninput=()=>{state.fx[k]=Number($('fx-'+k).value)/100;$('fx-style').value='custom';updateEffect(k);applyFX();queueFXSave()};const dial=$('dial-'+k);let grab;
 dial.onpointerdown=e=>{if(e.button!==0)return;dial.setPointerCapture(e.pointerId);grab={y:e.clientY,v:state.fx[k]};};
-dial.onpointermove=e=>{if(!grab)return;state.fx[k]=cl(grab.v+(grab.y-e.clientY)/110,0,1);$('fx-style').value='custom';updateEffect(k);applyFX();save()};
-dial.onlostpointercapture=()=>{grab=null};dial.ondblclick=()=>{state.fx[k]=defaults[k];updateEffect(k);applyFX();save()};
+dial.onpointermove=e=>{if(!grab)return;state.fx[k]=cl(grab.v+(grab.y-e.clientY)/110,0,1);$('fx-style').value='custom';updateEffect(k);applyFX();queueFXSave()};
+dial.onlostpointercapture=()=>{grab=null};dial.ondblclick=()=>{state.fx[k]=defaults[k];updateEffect(k);applyFX();queueFXSave()};
 }
 $('reset-fx').onclick=()=>{snapshot();state.fx={...defaults};state.fxBypass=false;state.division=3;$('fx-style').value='custom';save();render();renderRack();applyFX()};
 function renderRack(){

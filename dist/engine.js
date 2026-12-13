@@ -349,7 +349,8 @@ function instrument(ctx, destination) {
       trigger(i, state, step, at, length, amplitude, value===2, kick);
     }
   }
-  return { fx, effects, sequence, audition, dispose };
+  function skip(step){if(step===0)barNumber++;previousNote=null;}
+  return { fx, effects, sequence, audition, skip, dispose };
 }
 
 // Slice whole bars after pre-roll, preserving the previous loop's cymbals,
@@ -438,14 +439,19 @@ export class Engine {
     const schedule = () => {
       if (this.run !== run || ctx.state !== 'running') return;
       const now = ctx.currentTime;
-      // Don't fire a backlog of missed hits after a background tab wakes up.
-      if (at < now) at = now + .008;
-      while (at < now + .09) {
+      // Keep the musical clock on its original grid through brief UI/GC pauses.
+      // Only reset after an actual suspension to avoid a burst of stale hits.
+      if (at < now - .36) at = now + .008;
+      while (at < now + .165) {
         const state = getState(index);
         run.bpm = tempo(state);
         const length = duration(state, index);
-        rack.sequence(state, index, at, length);
-        marker(index, at);
+        if (at + length <= now) rack.skip(index);
+        else {
+          const heardAt = Math.max(at, now + .004);
+          rack.sequence(state, index, heardAt, length);
+          marker(index, heardAt);
+        }
         at += length;
         index = (index+1)%16;
       }
