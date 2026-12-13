@@ -1,2 +1,41 @@
-# pressure-deck
-A mobile-first techno sequencer, acid synth, loop station and microphone sampler.
+[![Pressure Deck • PD/16 pocket techno instrument](./banner.svg)](https://pressure-deck.benclawbot.chatgpt.site/)
+
+# Pressure Deck
+
+**[Play in your browser](https://pressure-deck.benclawbot.chatgpt.site/)** · A pocket techno sequencer with six synthesized voices, a mic sampler, two 16-step patterns and four live effects.
+
+Tap **Play** to hear the opening groove. The deck works in portrait and landscape. In short landscape view, the sequencer and effects sit side by side. On a phone, the first time you tap **Play**, the deck requests fullscreen where the browser allows it. Use the corners button to switch back.
+
+## Make a beat
+
+1. **Choose a groove.** Start with **Warehouse** at 137 BPM or **Machine funk** at 128 BPM. Pick **Empty deck** to build from silence.
+2. **Tap a voice, then tap its steps.** For a classic four-on-the-floor beat, put the kick on **1, 5, 9, 13**, the clap on **5, 13** and an open hat on **3, 7, 11, 15**. Add a closed hat, tom hits and an acid bass phrase.
+3. **Give it movement.** Adjust **Swing** to shift the groove. Use **Accent edit** to emphasize individual hits and **Pitch** on the bass voice to change notes. **Mute**, **Solo** and **Level** act on the selected voice.
+4. **Make a variation.** With **A** selected, use **Copy to other bank**, switch from **A** to **B**, then change the last four steps. This replaces B and keeps A intact. During playback, bank changes land on the next bar.
+5. **Shape the sound.** Sweep the cutoff to soften the highs, add drive for grit, or blend in tempo-synced delay and reverb. Hold **Delay throw** for a burst of echoes. **Reset** in Effects returns the controls to their starting values.
+
+## Add your own sound
+
+Only **Record** in **Mic sampler** requests microphone access. Allow it to capture up to four seconds. Try a finger snap or a spoon against a mug. Tap **Preview**, then program the **Mic** track just like a drum. Both patterns use the same clip, saved only on this device. **Remove** deletes it from both banks. Recording requires a browser that supports microphone capture on HTTPS or localhost.
+
+## Keep your work
+
+The deck saves edits in the current browser on this device. Clearing site data removes that local copy. **Export WAV** renders four bars of the selected pattern with the current mute and solo settings. Any audible Mic hits are included in the WAV, so check your clip before sharing it. The WAV is audio, not an editable project.
+
+## Run locally
+
+Serve the static files from the repository root:
+
+```sh
+python3 -m http.server 8000 --directory dist
+```
+
+Open [localhost:8000](http://localhost:8000) and tap **Play** to start audio. No package installation or build step is required.
+
+## Loop station
+
+Capture the current pattern, including the effects and mic voice, into any of three one-bar pads. The pad plays from the next downbeat and follows tempo changes. Each pad can be replaced, muted, or cleared. Pads are stored on this device, layered over the live sequencer, and included in WAV export.
+
+## Finger drumming
+
+Use **Play pads** to trigger a voice live, even with the step sequencer stopped. On a keyboard, keys **1–7** play the pads and **Space** starts or stops the sequencer.

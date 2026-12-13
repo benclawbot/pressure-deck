@@ -1,0 +1,34 @@
+/* A low faceplate and two work bays make short landscape screens useful. */
+@media (orientation:landscape) and (max-height:540px) and (min-width:540px){
+  .machine{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);align-items:start}
+  .plate,.transport,.quick-nav,.utilities,.machine::after{grid-column:1/-1}
+  .plate{padding:12px 22px 9px;grid-template-columns:minmax(0,1fr) minmax(0,260px);align-items:center}
+  .plate h1{font-size:clamp(27px,5vw,45px);line-height:1;letter-spacing:-.075em;margin-top:3px}
+  .plate h1 br{display:none}.plate h1 span{margin-left:.26em}
+  .scope canvas{height:24px}.scope{padding:3px 6px 2px}
+  .transport{padding:4px 14px;grid-template-columns:110px 84px minmax(80px,180px) 44px;justify-content:space-between}
+  .quick-nav{padding:0 10px}.quick-nav a{min-height:40px}
+  .sequencer,.fx,.performance,.sampler,.loop-station{padding:12px 10px}
+  .sequencer{grid-column:1;grid-row:4;min-width:0}.fx{grid-column:2;grid-row:4;min-width:0}
+  .performance{grid-column:1;grid-row:5}.sampler{grid-column:2;grid-row:5}
+  .loop-station{grid-column:1/-1;grid-row:6}.utilities{grid-row:7}
+  .tracks{grid-template-columns:repeat(3,minmax(0,1fr))}.track:last-child{grid-column:1/-1}
+  .effects{grid-template-columns:repeat(2,minmax(0,1fr))}.effect-control{gap:5px}
+  .steps{grid-template-columns:repeat(4,minmax(0,1fr))}.playpads{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .panel .section-head{margin-bottom:8px}
+}
+@media (orientation:landscape) and (max-height:540px) and (min-width:760px){
+  .steps{grid-template-columns:repeat(8,minmax(0,1fr));gap:6px}
+}
+@media (orientation:landscape) and (max-height:540px) and (min-width:680px){
+  .plate{padding-block:8px 6px}.plate .serial{font-size:9px}
+  .sequencer .section-head,.fx .section-head{margin-bottom:7px}
+  .sequencer .section-head .serial,.editor-head .serial{display:none}
+  .sequencer .section-head h2,.fx .section-head h2{font-size:21px}
+  .editor-head{margin-bottom:6px}.editor-head h3{font-size:17px}
+  .tracks{grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-bottom:7px}
+  .track:last-child{grid-column:auto}.track small{display:none}
+  .track,.track:last-child{grid-template-columns:minmax(0,1fr);justify-items:stretch;padding-inline:4px}
+  .track .mini{gap:0}
+  .editor{padding:7px}
+}
