@@ -12,6 +12,7 @@ function viewModule(tab,focus=false){
     target.tabIndex=selected?0:-1;
     $(target.getAttribute('aria-controls')).hidden=!selected;
   }
+  document.body.dataset.module=tab.id.slice(4);
   if(window.scrollY>pin.offsetTop)window.scrollTo(0,pin.offsetTop);
   if(focus)tab.focus({preventScroll:true});
 }
