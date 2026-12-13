@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="metal" x2=".22" y2="1">
+      <stop stop-color="#40566c"/><stop offset=".45" stop-color="#1c2d3c"/><stop offset="1" stop-color="#0f1928"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="1" x2="0" y2="0">
+      <stop stop-color="#112a42"/><stop offset="1" stop-color="#09121e"/>
+    </linearGradient>
+    <linearGradient id="ice" x2=".2" y2="1">
+      <stop stop-color="#cdfbff"/><stop offset=".49" stop-color="#8adfff"/><stop offset="1" stop-color="#53acff"/>
+    </linearGradient>
+    <path id="pulse" d="M78 201H144L184 117 228 289 284 88 329 201H431"/>
+  </defs>
+  <path fill="url(#metal)" d="M0 0h512v512H0z"/>
+  <rect x="28" y="41" width="456" height="303" rx="51" fill="#8296a6" opacity=".6"/>
+  <rect x="28" y="35" width="456" height="303" rx="51" fill="url(#screen)" stroke="#08121e" stroke-width="9"/>
+  <path d="M46 119V86a34 34 0 0134-34h221L76 297q-30-10-30-40z" fill="#ccedff" opacity=".045"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <use href="#pulse" stroke="#2084fb" stroke-width="55" opacity=".18"/>
+    <use href="#pulse" stroke="url(#ice)" stroke-width="30"/>
+  </g>
+  <circle fill="#ffb14d" cx="402" cy="106" r="21"/>
+  <g stroke="#091321" stroke-width="10">
+    <rect x="39" y="367" width="94" height="87" rx="16" fill="#ff6948"/>
+    <rect x="152" y="367" width="94" height="87" rx="16" fill="#ffbf54"/>
+    <rect x="265" y="367" width="94" height="87" rx="16" fill="#64b8ff"/>
+    <rect x="378" y="367" width="94" height="87" rx="16" fill="#bd96ff"/>
+  </g>
+  <path stroke="#FFF" stroke-width="6" stroke-linecap="round" opacity=".5" d="M55 379h62m51 0h62m51 0h62m51 0h62"/>
+</svg>

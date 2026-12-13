@@ -89,9 +89,77 @@ function makeKit(ctx) {
   return kit;
 }
 
-function instrument(ctx, destination) {
+// Keep an unbroken native path even if loading or running an AudioWorklet is
+// denied. Reuse the registration, never an old transport's sample history.
+const guards = new WeakMap();
+function loadGuard(ctx) {
+  try {
+    if (!ctx.audioWorklet || !globalThis.AudioWorkletNode) return null;
+    let ready = guards.get(ctx);
+    if (!ready) {
+      ready = ctx.audioWorklet.addModule(new URL('./transport-guard.js', import.meta.url))
+        .then(() => true, () => { guards.delete(ctx); return false; });
+      guards.set(ctx, ready);
+    }
+    return ready;
+  } catch { return null; } // e.g. WebView policy rejecting module loads synchronously
+}
+
+function safetyLane(ctx, grid, input, ready) {
+  let node, coverage, revision, start, period, token = 0, shape, clip;
+  let closed = false;
+  function release() {
+    if (!node) return;
+    const dead = node;
+    node = null;
+    dead.onprocessorerror = null;
+    dead.port.postMessage('stop');
+    dead.port.close();
+    dead.disconnect();
+    try { grid.disconnect(dead); } catch {} // construction may have failed before connect
+  }
+  // Never hold up a first hit for a module request or a failed network.
+  ready.then(ok => {
+    if (!ok || closed) return;
+    try {
+      node = new AudioWorkletNode(ctx, 'pressure-transport-guard', {
+        numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+        channelCount: 1, channelCountMode: 'explicit'
+      });
+      coverage = node.parameters.get('coverage');
+      revision = node.parameters.get('revision');
+      node.onprocessorerror = release;
+      grid.connect(node);
+      node.connect(input);
+    } catch { release(); } // restricted browser: native lookahead still runs
+  });
+  return {
+    mark(state, at, length) {
+      if (!node) return;
+      const bar = 240 / tempo(state);
+      // This is intentionally independent of live FX. Knob sweeps act on the
+      // same sequenced input even during a bridge. Keep PCM out of messages.
+      const stamp = [state.swing, state.notes, state.slides,
+        ...state.tracks.map(t => t.muted || t.level === 0 ? '-' : t.steps.join(''))
+      ].join('|');
+      if (period !== bar || stamp !== shape || clip !== state.sample?.pcm) {
+        shape = stamp; clip = state.sample?.pcm; period = bar; start = at;
+        revision.setValueAtTime(++token, at);
+      }
+      coverage.setValueAtTime(bar * ctx.sampleRate, at);
+      coverage.setValueAtTime(0, at + length);
+    },
+    armed(at) { return !!node && at - start >= period - 1 / ctx.sampleRate; },
+    close() { closed = true; release(); }
+  };
+}
+
+function instrument(ctx, destination, ready = null) {
   const kit = makeKit(ctx);
   const fx = buildFX(ctx, destination);
+  const grid = ready ? ctx.createGain() : fx.input;
+  if (ready) grid.connect(fx.input);
+  const guard = ready ? safetyLane(ctx, grid, fx.input, ready) : null;
   const voices = [];
   const loops = Array(6).fill(null);
   let barNumber = -1;
@@ -129,7 +197,7 @@ function instrument(ctx, destination) {
       node.gain.linearRampToValueAtTime(amplitude,at+Math.min(.002,span*.2));
     }
     source.connect(node);
-    node.connect(fx.input);
+    node.connect(pad ? fx.input : grid);
     source.start(at);
     voices[key] = { source, node, volume: amplitude, end: at + span };
   }
@@ -243,10 +311,13 @@ function instrument(ctx, destination) {
       }
     }
     loops.fill(null);
+    guard?.close();
+    if (ready) grid.disconnect();
     fx.dispose?.();
   }
 
   function acid(state, step, at, duration, amplitude, accent, kick, pad=false) {
+    const bus = pad ? fx.input : grid;
     const s = state.synth;
     const midi = clamp(Number(state.notes?.[step]) || 43, 12, 96);
     const hz = 440 * Math.pow(2, (midi - 69)/12);
@@ -293,7 +364,7 @@ function instrument(ctx, destination) {
       if (kick) vca.gain.linearRampToValueAtTime(volume, at+Math.min(.054, gate*.65));
       vca.gain.linearRampToValueAtTime(volume * (tied ? .94 : .65), at+gate);
       vca.gain.linearRampToValueAtTime(0, at+gate+(tied ? .006 : .025));
-      vca.connect(fx.input);
+      vca.connect(bus);
     } else {
       // Short steps may end before attack/decay is finished. Release from
       // the level actually reached instead of jumping to an arbitrary sustain.
@@ -309,8 +380,8 @@ function instrument(ctx, destination) {
         const duck = ctx.createGain();
         duck.gain.setValueAtTime(.35, at);
         duck.gain.linearRampToValueAtTime(1, at+Math.min(.054, gate*.65));
-        vca.connect(duck).connect(fx.input);
-      } else vca.connect(fx.input);
+        vca.connect(duck).connect(bus);
+      } else vca.connect(bus);
     }
     osc.start(at); osc.stop(at+gate+release+.003);
   }
@@ -331,6 +402,7 @@ function instrument(ctx, destination) {
   }
   function sequence(state, step, at, length) {
     effects(state.fx, tempo(state), at);
+    guard?.mark(state, at, length);
     playLoops(state, step, at);
     let kick = false;
     for (let i = 0; i < 7; i++) {
@@ -349,8 +421,11 @@ function instrument(ctx, destination) {
       trigger(i, state, step, at, length, amplitude, value===2, kick);
     }
   }
-  function skip(step){if(step===0)barNumber++;previousNote=null;}
-  return { fx, effects, sequence, audition, skip, dispose };
+  function skip(step, count = 1) {
+    if (step === 0) barNumber += count;
+    previousNote = null;
+  }
+  return { fx, effects, sequence, audition, skip, dispose, guard };
 }
 
 // Slice whole bars after pre-roll, preserving the previous loop's cymbals,
@@ -384,7 +459,9 @@ export class Engine {
     const Realtime = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!Realtime) throw new Error('Web Audio is not supported in this browser.');
     if (!this.ctx || this.ctx.state === 'closed') {
-      this.ctx = new Realtime({latencyHint:'interactive'});
+      // A slightly larger device buffer gives mobile render callbacks more
+      // headroom. Live pads still trigger directly, not through the grid queue.
+      this.ctx = new Realtime({latencyHint:globalThis.navigator?.maxTouchPoints ? 'balanced' : 'interactive'});
       this.master = this.ctx.createGain();
       this.master.connect(this.ctx.destination);
     }
@@ -397,9 +474,9 @@ export class Engine {
   openRack(ctx) {
     if (this.run) return this.run;
     const output = ctx.createGain();
-    const rack = instrument(ctx, output);
+    const rack = instrument(ctx, output, loadGuard(ctx));
     output.connect(this.master);
-    const run = this.run = { rack, output, pending:new Set(), bpm:137 };
+    const run = this.run = { rack, output, bpm:137 };
     this.analyser = rack.fx.analyser;
     return run;
   }
@@ -422,39 +499,50 @@ export class Engine {
     const ctx = await this.context();
     if (version !== this.version) return;
     const run = this.openRack(ctx), {rack} = run;
-    let index = 0, at = ctx.currentTime+.032;
-    const marker = (step, time) => {
-      const tick = () => {
-        run.pending.delete(timer);
-        if (this.run !== run) return;
-        const remaining = time - ctx.currentTime;
-        if (remaining > .004) {
-          timer = setTimeout(tick, Math.max(8, remaining*1000));
-          run.pending.add(timer);
-        } else this.onStep(step);
-      };
-      let timer = setTimeout(tick, Math.max(0, (time-ctx.currentTime)*1000));
-      run.pending.add(timer);
-    };
+    let index = 0, at = ctx.currentTime + .032, timing;
+    const heads = [];
     const schedule = () => {
       if (this.run !== run || ctx.state !== 'running') return;
       const now = ctx.currentTime;
-      // Keep the musical clock on its original grid through brief UI/GC pauses.
-      // Only reset after an actual suspension to avoid a burst of stale hits.
-      if (at < now - .36) at = now + .008;
-      while (at < now + .165) {
+      const bridged = rack.guard?.armed(at);
+      // Recover on the original tempo grid, even if a throttled tab missed
+      // many whole bars. Don't re-trigger the cached hit partway through it.
+      if (timing && at < now + .006) {
+        const bar = 240 / timing.bpm;
+        const missedBars = Math.max(0, Math.floor((now - at) / bar));
+        if (missedBars) {
+          at += missedBars * bar;
+          rack.skip(0, missedBars);
+        }
+        while (at < now + .006) {
+          const length = duration(timing, index);
+          if (!bridged && at + length > now + .010) break;
+          // Never consume a pending bank on a missed downbeat: the old bar
+          // already started in the guard. Switch on the next live step 0.
+          rack.skip(index);
+          at += length;
+          index = (index + 1) % 16;
+        }
+      }
+      // Extra cushion during startup, after an edit, or without a worklet.
+      // Reduce it once a whole dry bar is available to keep edits responsive.
+      const horizon = now + (bridged ? .20 : .32);
+      while (at < horizon) {
         const state = getState(index);
         run.bpm = tempo(state);
+        timing = {bpm:run.bpm, swing:state.swing};
         const length = duration(state, index);
-        if (at + length <= now) rack.skip(index);
-        else {
-          const heardAt = Math.max(at, now + .004);
-          rack.sequence(state, index, heardAt, length);
-          marker(index, heardAt);
-        }
+        const heardAt = Math.max(at, now + .004);
+        rack.sequence(state, index, heardAt, Math.max(.001, at + length - heardAt));
+        heads.push({step:index, time:heardAt});
         at += length;
-        index = (index+1)%16;
+        index = (index + 1) % 16;
       }
+      // Audio first. Collapse stale playhead paints instead of firing a burst
+      // of competing UI timeouts after a long layout, export or collection.
+      let current;
+      while (heads.length && heads[0].time <= now + .003) current = heads.shift();
+      if (current) this.onStep(current.step);
     };
     try {
       schedule();
@@ -472,7 +560,6 @@ export class Engine {
     if (!run) return;
     this.run = this.analyser = null;
     clearInterval(run.timer);
-    for (const id of run.pending) clearTimeout(id);
     const now = this.ctx.currentTime;
     run.output.gain.setValueAtTime(1, now);
     run.output.gain.linearRampToValueAtTime(0, now+.012);

@@ -2,17 +2,21 @@
 
 # Pressure Deck
 
-**[Play in your browser](https://pressure-deck.benclawbot.chatgpt.site/)** · A pocket techno sequencer with six synthesized voices, a mic sampler, two 16-step patterns and four live effects.
+**[Play in your browser](https://pressure-deck.benclawbot.chatgpt.site/)** · A pocket techno sequencer with six synthesized voices, a mic sampler, two 16-step patterns and eight live effects.
 
 Tap **Play** to hear the opening groove. The deck works in portrait and landscape. Switch among Pattern, Pads, Synth, Effects, Sampler, Loops and Session in either orientation. Session holds presets, copy, undo and WAV export. Playback and tempo stay available above the tabs. On a phone, the first time you tap **Play**, the deck requests fullscreen where the browser allows it. Use the corners button to switch back.
+
+## Install on a phone or desktop
+
+Tap **Install** on the faceplate. If your browser supports the native prompt, confirm it to add Pressure Deck as a standalone app. On iPhone or iPad, open the site in Safari, then use **Share → Add to Home Screen**. Existing recordings and patterns are not uploaded.
 
 ## Make a beat
 
 1. **Choose a groove.** Start with **Warehouse** at 137 BPM or **Machine funk** at 128 BPM. Pick **Empty deck** to build from silence.
 2. **Tap a voice, then tap its steps.** For a classic four-on-the-floor beat, put the kick on **1, 5, 9, 13**, the clap on **5, 13** and an open hat on **3, 7, 11, 15**. Add a closed hat, tom hits and an acid bass phrase.
-3. **Give it movement.** Adjust **Swing** to shift the groove. Use **Accent edit** to emphasize individual hits and **Pitch** on the bass voice to change notes. **Mute**, **Solo** and **Level** act on the selected voice.
+3. **Give it movement.** Adjust **Swing** to shift the groove. Use **Accent edit** to emphasize individual hits and **Pitch** on the bass voice to change notes. **Mute**, **Solo** and **Level** act on the selected voice. **Unsolo** restores the mix, even if you’ve changed voices. **Undo** is on the Pattern screen.
 4. **Make a variation.** With **A** selected, use **Copy to other bank**, switch from **A** to **B**, then change the last four steps. This replaces B and keeps A intact. During playback, bank changes land on the next bar.
-5. **Shape the sound.** Sweep the cutoff to soften the highs, add drive for grit, or blend in tempo-synced delay and reverb. Hold **Delay throw** for a burst of echoes. **Reset** in Effects returns the controls to their starting values.
+5. **Shape the sound.** Sweep the cutoff to soften the highs, add drive for grit, or blend in tempo-synced delay and reverb. Hold **Hold: echo** for a burst of echoes. **Reset** in Effects returns the controls to their starting values.
 
 ## Add your own sound
 
@@ -49,7 +53,7 @@ The separate [MP3 encoder](dist/vendor/NOTICE.txt) is LGPL-licensed and runs loc
 ## Synth and expanded effects
 
 - **Synth:** play the chromatic keyboard, choose an oscillator or patch, and shape its amplitude envelope, filter and glide. Enable **Write notes**, choose an acid step, then tap a key to write its pitch. **Slide** marks the selected step to glide in from the preceding note.
-- **Effects:** switch between Master and Modulation. Master has filter, drive, delay and reverb. Modulation has chorus, bitcrusher, auto-pan and high-pass. Use the style presets, choose a delay division, or bypass processing for an A/B check.
+- **Effects:** both banks are visible in one rack. **Tone & space** holds low-pass, drive, delay and reverb; **Modulation** holds chorus, bitcrusher, auto-pan and high-pass. Drag a dial vertically or use its slider. Use a preset, change the echo rhythm, hold **Hold: echo**, or bypass the rack for an A/B check.
 - **Session → Acid MIDI:** download the active bass pattern as a standard MIDI file with tempo, swing and accented notes. The MIDI file does not include the synth sound.
 
 ## Expanded loop workflow

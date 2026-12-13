@@ -46,7 +46,7 @@ const fxPatches={
 };
 const synthNames={attack:'Attack',decay:'Decay',sustain:'Sustain',release:'Release',cutoff:'Cutoff',resonance:'Resonance',env:'Filter env',glide:'Glide'};
 const cleanSynth=x=>Object.fromEntries(Object.entries(synthDefaults).map(([k,v])=>[k,k==='wave'?(['sawtooth','square','triangle','sine'].includes(x?.[k])?x[k]:v):Math.max(0,Math.min(1,Number.isFinite(x?.[k])?x[k]:v))]));
-const fxNames={cutoff:'Low-pass',drive:'Drive',delay:'Tempo delay',reverb:'Reverb',chorus:'Chorus',crush:'Bitcrusher',pan:'Auto-pan',highpass:'High-pass'};
+const fxNames={cutoff:'Low-pass',drive:'Drive',delay:'Delay',reverb:'Reverb',chorus:'Chorus',crush:'Bitcrusher',pan:'Auto-pan',highpass:'High-pass'};
 const midiNames=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
 const noteName=n=>midiNames[n%12]+(Math.floor(n/12)-1);
 const tempos={warehouse:137,machine:128,broken:135,dub:126,hardgroove:143,acid:136,blank:137};
@@ -75,44 +75,65 @@ let state=load()??{synth:{...synthDefaults},fxBypass:false,division:3,banks:[mak
 let loops=Array(6).fill(null),loopBusy=-1,loopBank=0,loopSelection=0,loopUndo=Array(6).fill(false),loopEpoch=0,loopLoaded=false,loopStoreReady=false;
 let active=state.bank,queued=null,track=0,step=0,last=-1,playing=false,starting=false,solo=-1,accent=false,throwing=false,sample=null,pointer=null,history=[],fullTried=false;
 const data=()=>state.banks[state.bank];
-function save(){try{localStorage.setItem(STORAGE,JSON.stringify(state))}catch{}}
-function say(s){$('status').textContent=s}
-function snapshot(){history.push(JSON.stringify(state));if(history.length>24)history.shift();$('undo').disabled=false;}
-const audio=new Engine(i=>{last=i;showHead();$('signal').textContent='LIVE · '+String(i+1).padStart(2,'0');if(i===0)renderBanks()});
+let saveTimer=0, toastTimer=0;
+function flushSave(){clearTimeout(saveTimer);saveTimer=0;try{localStorage.setItem(STORAGE,JSON.stringify(state))}catch{say('Device storage is full or unavailable. This edit wasn’t saved.')}}
+function save(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,220)}
+window.addEventListener('pagehide',()=>{if(saveTimer)flushSave()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&saveTimer)flushSave()});
+function say(s){const status=$('status');status.textContent=s;status.classList.add('toast');clearTimeout(toastTimer);toastTimer=setTimeout(()=>status.classList.remove('toast'),3200)}
+function undoState(){for(const id of ['undo','undo-pattern'])$(id).disabled=!history.length;}
+function snapshot(){history.push(JSON.stringify(state));if(history.length>24)history.shift();undoState();}
+let playheadFrame=0, bankPaint=false;
+const audio=new Engine(i=>{
+  last=i;bankPaint ||= i===0;
+  if(playheadFrame||document.hidden)return;
+  playheadFrame=requestAnimationFrame(()=>{
+    playheadFrame=0;if(!playing)return;showHead();
+    $('signal').textContent='LIVE · '+String(last+1).padStart(2,'0');
+    if(bankPaint){renderBanks();bankPaint=false;}
+  });
+});
 function audible(i){
   if(i===0&&queued!==null){active=queued;queued=null}
   const b=state.banks[active];return {...b,tracks:b.tracks.map((t,k)=>({...t,muted:solo>=0?solo!==k:t.muted})),bpm:state.bpm,swing:state.swing/100,fx:{...state.fx,throw:throwing,bypass:state.fxBypass,division:state.division},synth:state.synth,sample,loops};
 }
-const html=(t,i)=>'<span>'+codes[i]+' <small>'+names[i]+'</small></span><span class="mini" aria-hidden="true">'+t.steps.map(s=>s?'<i class="on"></i>':'<i></i>').join('')+'</span>';
+const smallNames=['Kick','Clap','Closed hat','Open hat','Tom','Bass','Mic'];
+const html=(t,i)=>'<span>'+smallNames[i]+'</span><span class="mini" aria-hidden="true">'+t.steps.map(s=>s?'<i class="on"></i>':'<i></i>').join('')+'</span>';
 const perf=$('playpads');
 const physicalPads=names.map((name,i)=>{
   const b=document.createElement('button');b.className='playpad';b.setAttribute('aria-label','Play '+name);
   b.innerHTML='<i aria-hidden="true"></i><b>'+codes[i]+'</b><small>'+name+'</small>';
-  const hit=()=>{if(i===6&&!sample){say('Record a sample to play the Mic pad.');viewModule($('tab-sampler'));$('record').focus({preventScroll:true});return}b.classList.remove('fired');requestAnimationFrame(()=>b.classList.add('fired'));audio.audition(i,{...audible(-1),...data(),sample,selectedStep:step}).catch(e=>say(e?.message||'Unable to play pad.'))};
+  const hit=()=>{if(i===6&&!sample){say('Record a sample to play the Mic pad.');viewModule($('tab-sampler'));$('record').focus({preventScroll:true});return}wakeScope(true);b.classList.remove('fired');requestAnimationFrame(()=>b.classList.add('fired'));audio.audition(i,{...audible(-1),...data(),sample,selectedStep:step}).catch(e=>say(e?.message||'Unable to play pad.'))};
   b.onpointerdown=e=>{if(e.button===0)hit()};b.onclick=e=>{if(e.detail===0)hit()};
   perf.append(b);return b;
 });
 const selectors=names.map((n,i)=>{
   const b=document.createElement('button');b.className='track';b.setAttribute('aria-label',n);b.onclick=()=>{track=i;step=0;render()};$('tracks').append(b);return b});
+const undoQuick=document.createElement('button');
+undoQuick.id='undo-pattern';undoQuick.type='button';undoQuick.disabled=true;undoQuick.textContent='Undo';
+$('tracks').append(undoQuick);
 const keys=Array.from({length:16},(_,i)=>{
   const b=document.createElement('button');b.className='step';b.dataset.step=i;b.onclick=e=>{if(e.detail===0)writeStep(i);};$('steps').append(b);return b;
 });
 function renderBanks(){
+  $('preset-bank').textContent=state.bank?'B':'A';
   [0,1].forEach((i)=>{const b=$(i?'pattern-b':'pattern-a');b.setAttribute('aria-pressed',String(state.bank===i));b.textContent=(i?'B':'A')+(queued===i?' ·':playing&&active===i?' ▸':'')});
 }
 function showHead(){keys.forEach((b,i)=>b.classList.toggle('now',playing&&last===i&&state.bank===active))}
 function render(){
   renderBanks(); const bank=data();const t=bank.tracks[track];$('steps').dataset.voice=track;
-  selectors.forEach((b,i)=>{b.innerHTML=html(bank.tracks[i],i);b.classList.toggle('active',i===track);b.setAttribute('aria-pressed',String(i===track));b.classList.toggle('is-muted',bank.tracks[i].muted)});
+  selectors.forEach((b,i)=>{const next=html(bank.tracks[i],i);if(b.dataset.markup!==next){b.innerHTML=next;b.dataset.markup=next;}b.classList.toggle('is-solo',i===solo);b.classList.toggle('active',i===track);b.setAttribute('aria-pressed',String(i===track));b.classList.toggle('is-muted',bank.tracks[i].muted)});
   $('voice').textContent=names[track];$('mute').setAttribute('aria-pressed',String(t.muted));$('solo').setAttribute('aria-pressed',String(solo===track));$('accent').setAttribute('aria-pressed',String(accent));
   $('bass-note').hidden=track!==5;$('note').value=bank.notes[step];$('level').value=Math.round(t.level*100);
   keys.forEach((b,i)=>{const level=t.steps[i];b.classList.toggle('on',!!level);b.classList.toggle('strike',level===2);b.classList.toggle('chosen',track===5&&i===step);b.setAttribute('aria-pressed',String(level>0));b.setAttribute('aria-label',`${names[track]} step ${i+1}${level===2?', accented':''}${track===5?', '+noteName(bank.notes[i]):''}`);b.innerHTML='<span>'+String(i+1).padStart(2,'0')+'</span>'+(track===5&&level?'<small>'+noteName(bank.notes[i])+'</small>':level===2?'<small>◆</small>':'')});
+  $('solo').textContent=solo>=0?'Unsolo':'Solo';$('solo').setAttribute('aria-pressed',String(solo>=0));
   showHead();$('bpm').value=state.bpm;$('swing').value=state.swing;$('swing-value').value=state.swing+'%';for(const k of Object.keys(defaults))updateEffect(k);renderSynth();
 }
+let stepPaint=0;
 function writeStep(i,forced){
   const t=data().tracks[track];step=i;
   if(forced===undefined){snapshot();const level=accent?2:1;t.steps[i]=t.steps[i]===level?0:level}else t.steps[i]=forced;
-  save();render();
+  save();if(!stepPaint)stepPaint=requestAnimationFrame(()=>{stepPaint=0;render()});
 }
 $('steps').addEventListener('pointerdown',e=>{
   const x=e.target.closest('[data-step]');if(!x||e.button!==0)return;
@@ -127,7 +148,7 @@ $('steps').addEventListener('pointermove',e=>{
 for(const event of ['pointerup','pointercancel','lostpointercapture'])$('steps').addEventListener(event,e=>{if(pointer?.id===e.pointerId)pointer=null});
 function selectBank(i){if(state.bank===i)return;state.bank=i;if(playing)queued=i===active?null:i;else active=i;save();render();say(queued===i?'Pattern '+(i?'B':'A')+' queued for next bar.':'Editing pattern '+(i?'B':'A')+'.')}
 $('pattern-a').onclick=()=>selectBank(0);$('pattern-b').onclick=()=>selectBank(1);
-$('mute').onclick=()=>{snapshot();const t=data().tracks[track];t.muted=!t.muted;save();render()};$('solo').onclick=()=>{solo=solo===track?-1:track;render()};
+$('mute').onclick=()=>{snapshot();const t=data().tracks[track];t.muted=!t.muted;save();render()};$('solo').onclick=()=>{if(solo>=0){solo=-1;say('All unmuted voices are audible.')}else{if(track===6&&!sample){say('Record a Mic sample before soloing it.');return}solo=track;say(names[track]+' soloed. Tap Unsolo to hear the mix.')}render()};
 $('accent').onclick=()=>{accent=!accent;render()};$('clear').onclick=()=>{snapshot();data().tracks[track].steps.fill(0);save();render();say(names[track]+' cleared. Undo is available.')};
 $('level').oninput=()=>{data().tracks[track].level=Number($('level').value)/100;save()};
 $('bpm').onchange=()=>{state.bpm=cl(Number($('bpm').value)||137,70,190);save();render()};
@@ -135,31 +156,25 @@ $('swing').oninput=()=>{state.swing=Number($('swing').value);$('swing-value').va
 for(let n=24;n<=72;n++)$('note').add(new Option(noteName(n),n));
 $('note').onchange=()=>{snapshot();data().notes[step]=Number($('note').value);if(!data().tracks[track].steps[step])data().tracks[track].steps[step]=1;save();render()};
 $('copy').onclick=()=>{snapshot();state.banks[1-state.bank]=structuredClone(data());save();say('Pattern copied to bank '+(state.bank?'A':'B')+'.')};
-$('undo').onclick=()=>{if(!history.length)return;state=JSON.parse(history.pop());if(playing)queued=state.bank===active?null:state.bank;else active=state.bank;save();render();renderRack();applyFX();$('undo').disabled=!history.length;say('Previous edit restored.')};
+$('undo-pattern').onclick=$('undo').onclick=()=>{if(!history.length)return;state=JSON.parse(history.pop());if(playing)queued=state.bank===active?null:state.bank;else active=state.bank;save();render();renderRack();applyFX();undoState();say('Previous edit restored.')};
 $('preset').onchange=()=>{const id=$('preset').value;if(!id)return;snapshot();state.banks[state.bank]=makeBank(id);state.bpm=tempos[id];save();$('preset').value='';render();say(id==='blank'?'This bank is now empty.':'Preset loaded in this bank.')};
-function updateEffect(k){const el=$('fx-'+k);el.value=Math.round(state.fx[k]*100);$('out-'+k).value=el.value+'%';$('dial-'+k).style.setProperty('--angle',(-135+state.fx[k]*270)+'deg')}
-let fxFrame=0,fxSaveTimer=0;
-function flushFXSave(){clearTimeout(fxSaveTimer);fxSaveTimer=0;save()}
-function queueFXSave(){clearTimeout(fxSaveTimer);fxSaveTimer=setTimeout(flushFXSave,180)}
-window.addEventListener('pagehide',()=>{if(fxSaveTimer)flushFXSave()});
+function updateEffect(k){const el=$('fx-'+k);el.value=Math.round(state.fx[k]*100);$('out-'+k).value=el.value+'%';el.setAttribute('aria-valuetext',el.value+'%');$('dial-'+k).style.setProperty('--angle',(-135+state.fx[k]*270)+'deg')}
+let fxFrame=0;
 function applyFX(){
   if(fxFrame)return;
   fxFrame=requestAnimationFrame(()=>{
     fxFrame=0;audio.setFX({...state.fx,throw:throwing,bypass:state.fxBypass,division:state.division});
   });
 }
-for(const [k,label] of Object.entries(fxNames)){const box=document.createElement('div');box.className='effect';box.innerHTML=`<label for="fx-${k}">${label}<output id="out-${k}"></output></label><div class="effect-control"><span id="dial-${k}" class="dial" aria-hidden="true"></span><input id="fx-${k}" aria-label="${label}" type="range" min="0" max="100"></div>`;$('effects').append(box);$('fx-'+k).oninput=()=>{state.fx[k]=Number($('fx-'+k).value)/100;$('fx-style').value='custom';updateEffect(k);applyFX();queueFXSave()};const dial=$('dial-'+k);let grab;
+for(const [k,label] of Object.entries(fxNames)){const box=document.createElement('div');box.className='effect';box.innerHTML=`<label for="fx-${k}">${label}<output id="out-${k}" aria-hidden="true"></output></label><div class="effect-control"><span id="dial-${k}" class="dial" aria-hidden="true"></span><input id="fx-${k}" aria-label="${label}" type="range" min="0" max="100"></div>`;box.dataset.effect=k;$( ['cutoff','drive','delay','reverb'].includes(k)?'fx-master':'fx-motion').append(box);$('fx-'+k).oninput=()=>{state.fx[k]=Number($('fx-'+k).value)/100;$('fx-style').value='custom';updateEffect(k);applyFX();save()};const dial=$('dial-'+k);let grab;
 dial.onpointerdown=e=>{if(e.button!==0)return;dial.setPointerCapture(e.pointerId);grab={y:e.clientY,v:state.fx[k]};};
-dial.onpointermove=e=>{if(!grab)return;state.fx[k]=cl(grab.v+(grab.y-e.clientY)/110,0,1);$('fx-style').value='custom';updateEffect(k);applyFX();queueFXSave()};
-dial.onlostpointercapture=()=>{grab=null};dial.ondblclick=()=>{state.fx[k]=defaults[k];updateEffect(k);applyFX();queueFXSave()};
+dial.onpointermove=e=>{if(!grab)return;state.fx[k]=cl(grab.v+(grab.y-e.clientY)/110,0,1);$('fx-style').value='custom';updateEffect(k);applyFX();save()};
+dial.onlostpointercapture=()=>{grab=null};dial.ondblclick=()=>{state.fx[k]=defaults[k];updateEffect(k);applyFX();save()};
 }
-$('reset-fx').onclick=()=>{snapshot();state.fx={...defaults};state.fxBypass=false;state.division=3;$('fx-style').value='custom';save();render();renderRack();applyFX()};
+$('reset-fx').onclick=()=>{snapshot();state.fx={...defaults};state.fxBypass=false;state.division=3;$('fx-style').value='custom';save();render();renderRack();applyFX();say('Effects reset. Undo is in Pattern or Session.')};
 function renderRack(){
-  const mod=$('fx-rack').value==='motion';
-  Object.keys(fxNames).forEach((key,i)=>{$('fx-'+key).closest('.effect').hidden=mod?i<4:i>=4});
-  $('fx-bypass').setAttribute('aria-pressed',String(state.fxBypass));$('fx-division').value=String(state.division);
+  $('fx-bypass').setAttribute('aria-pressed',String(state.fxBypass));$('fx-bypass').textContent=state.fxBypass?'Bypassed':'Bypass';$('effects').classList.toggle('bypassed',state.fxBypass);$('fx-division').value=String(state.division);
 }
-$('fx-rack').onchange=renderRack;
 $('fx-division').onchange=()=>{snapshot();state.division=Number($('fx-division').value);applyFX();save()};
 $('fx-bypass').onclick=()=>{snapshot();state.fxBypass=!state.fxBypass;renderRack();applyFX();save()};
 $('fx-style').onchange=()=>{
@@ -176,7 +191,7 @@ const synthKeys=Array.from({length:12},(_,i)=>{
     const note=(octave+1)*12+i, bank=data();
     if(writeNotes){snapshot();bank.notes[step]=note;if(!bank.tracks[5].steps[step])bank.tracks[5].steps[step]=1;save();render()}
     const notes=bank.notes.slice();notes[step]=note;
-    b.classList.remove('fired');requestAnimationFrame(()=>b.classList.add('fired'));
+    wakeScope(true);b.classList.remove('fired');requestAnimationFrame(()=>b.classList.add('fired'));
     audio.audition(5,{...audible(-1),tracks:bank.tracks,notes,slides:bank.slides,selectedStep:step}).catch(e=>say(e.message));
   };
   b.onpointerdown=e=>{if(e.button===0)hit()};b.onclick=e=>{if(e.detail===0)hit()};
@@ -214,8 +229,8 @@ async function transport(){
   if(playing){audio.stop();playing=false;last=-1;active=state.bank;queued=null;render();$('signal').textContent='STANDBY'}
   else {starting=true;active=state.bank;queued=null;
     const result=audio.play(audible);
-    if(!fullTried&&matchMedia('(max-width: 680px), (pointer: coarse)').matches){fullTried=true;if(!document.fullscreenElement)void fullscreen()}
-    try{await result;playing=true;render()}catch(e){say('Audio couldn’t start. Tap Play to try again.');console.error(e)}finally{starting=false}
+    if(!fullTried&&!matchMedia('(display-mode: standalone)').matches&&matchMedia('(max-width: 680px), (pointer: coarse)').matches){fullTried=true;if(!document.fullscreenElement)void fullscreen()}
+    try{await result;playing=true;render();wakeScope()}catch(e){say('Audio couldn’t start. Tap Play to try again.');console.error(e)}finally{starting=false}
   }
   $('play').setAttribute('aria-pressed',String(playing));$('play').innerHTML=playing?'<span class="transport-glyph" aria-hidden="true">■</span><span>Stop</span>':'<span class="transport-glyph" aria-hidden="true">▶︎</span><span>Play</span>';
 }
@@ -330,10 +345,20 @@ $('loop-file').onchange=async()=>{
 renderLoops();
 Promise.all([loadLoops(),loadLoopUndo()]).then(([v,undo])=>{if(!loopEpoch&&loopBusy===-1&&Array.isArray(v)&&v.length===6){loops=v;loopUndo=undo;loopStoreReady=true}}).catch(()=>loopSay('Saved pads could not be opened.')).finally(()=>{loopLoaded=true;renderLoops()});
 const screen=$('scope'),c=screen.getContext('2d'),wave=new Uint8Array(512);
-function scope(){
+let scopeTimer=0, scopeUntil=0;
+function paintScope(live){
   const w=screen.width,h=screen.height;c.clearRect(0,0,w,h);c.strokeStyle='#26455a';c.lineWidth=1;
   c.beginPath();for(let i=1;i<8;i++){const x=i*w/8;c.moveTo(x,0);c.lineTo(x,h)}for(let i=1;i<4;i++){const y=i*h/4;c.moveTo(0,y);c.lineTo(w,y)}c.stroke();
-  if(audio.analyser)audio.analyser.getByteTimeDomainData(wave);else wave.fill(128);
-  c.strokeStyle=audio.analyser?'#83c4ff':'#426f88';c.lineWidth=2;c.beginPath();wave.forEach((a,i)=>{const x=i*w/(wave.length-1),y=h*.5+(a-128)*h/230;c[i?'lineTo':'moveTo'](x,y)});c.stroke();requestAnimationFrame(scope)
+  if(live&&audio.analyser)audio.analyser.getByteTimeDomainData(wave);else wave.fill(128);
+  c.strokeStyle=live?'#83c4ff':'#426f88';c.lineWidth=2;c.beginPath();
+  for(let i=0;i<wave.length;i+=4){const x=i*w/(wave.length-4),y=h*.5+(wave[i]-128)*h/230;c[i?'lineTo':'moveTo'](x,y)}
+  c.stroke();
 }
-render();scope();
+function wakeScope(tap=false){
+  if(tap)scopeUntil=performance.now()+700;
+  if(scopeTimer||document.hidden)return;
+  const tick=()=>{scopeTimer=0;if(document.hidden)return;const live=playing||performance.now()<scopeUntil;paintScope(live);if(live)scopeTimer=setTimeout(tick,50)};
+  scopeTimer=setTimeout(tick,0);
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)wakeScope()});
+render();paintScope(false);
