@@ -1,7 +1,7 @@
 // Only public studio files are eligible. Nothing recorded, imported, or held in
 // IndexedDB/localStorage passes through this cache. No forced reload or takeover.
 const prefix = 'pressure-deck-shell-';
-const cacheName = prefix + '9';
+const cacheName = prefix + '10';
 const base = self.registration.scope;
 const files = [
   './', 'manifest.webmanifest', 'deck.svg', 'icon-180.png', 'icon-192.png',

@@ -15,3 +15,9 @@
 #tracks .track:nth-child(5),#playpads .playpad:nth-child(5){--hue:#50ded0}
 #tracks .track:nth-child(6),#playpads .playpad:nth-child(6){--hue:#c9a1ff}
 #tracks .track:nth-child(7),#playpads .playpad:nth-child(7){--hue:#ff91cb}
+
+#take-guard{max-width:min(90vw,24rem);padding:1.2rem;border:1px solid var(--line);border-radius:15px;background:var(--panel);color:var(--ink)}
+#take-guard::backdrop{background:#030609bf}
+#take-guard button{display:block;width:100%;min-height:44px;margin-top:.5rem}
+#take-download{color:var(--blue)}
+#take-replace{color:var(--amber)}
